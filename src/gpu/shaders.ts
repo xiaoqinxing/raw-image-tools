@@ -329,7 +329,11 @@ out vec4 outColor;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   if (p.x >= uSize.x || p.y >= uSize.y) discard;
-  vec3 v = texelFetch(uIn, p, 0).rgb;
+  // Camera RGB is clipped to the normalized sensor ceiling before the CCM.
+  // White balance boosts clipped R/B far above 1 (for example 1.42x and
+  // 2.54x), while G stays near 1. Feeding those unequal >1 values into a
+  // matrix with negative off-diagonals turns clipped white into magenta.
+  vec3 v = min(texelFetch(uIn, p, 0).rgb, vec3(1.0));
   outColor = vec4(uMatrix * v, 1.0);
 }
 `;

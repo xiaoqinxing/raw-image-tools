@@ -1,4 +1,5 @@
-import type { CfaLayout, FlatField, PipelineParams, RawImage, Vec4 } from '../types';
+import type { CfaLayout, FlatField, Mat3, PipelineParams, RawImage, Vec4 } from '../types';
+import { mul3Vec } from '../color/matrices';
 import { cfaChannelAt, makeCfaLayout } from '../raw/cfa';
 import type { CfaPlane } from '../demosaic/cpu';
 
@@ -62,6 +63,19 @@ export function applyLevelsFlatWb(
     }
   }
   return { width: active.w, height: active.h, data, cfa: raw.cfa };
+}
+
+/**
+ * CPU reference for the CCM stage. Camera channels are capped at 1 before the
+ * matrix so clipped, WB-amplified highlights stay neutral instead of being
+ * pushed into magenta by negative CCM coefficients.
+ */
+export function applyCcmStage(matrix: Mat3, cameraRgb: [number, number, number]): [number, number, number] {
+  return mul3Vec(matrix, [
+    Math.min(1, cameraRgb[0]),
+    Math.min(1, cameraRgb[1]),
+    Math.min(1, cameraRgb[2]),
+  ]);
 }
 
 export function computeFlatStats(raw: RawImage): FlatField['stats'] {

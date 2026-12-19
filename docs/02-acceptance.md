@@ -14,7 +14,7 @@ viewport 1440×900 / 1024×768 / 390×844 / 844×390，`deviceScaleFactor=1`。
 
 | 套件 | 数量 | 结果 |
 |------|------|------|
-| Vitest 单元/数值 | 172 | 全部通过（含 camera-console RAW Lab 握手桥 3 项） |
+| Vitest 单元/数值 | 173 | 全部通过（含 camera-console RAW Lab 握手桥 3 项） |
 | Playwright E2E：DNG 导入 / 阶段 / 16-bit 导出 / 工程保存 | 1 | 通过 |
 | Playwright E2E：camera-console RAW Lab 桥接自动导入 | 1 | 通过 |
 | Playwright E2E：裸 RAW 导入 + 错误配置 | 1 | 通过 |
@@ -48,6 +48,7 @@ viewport 1440×900 / 1024×768 / 390×844 / 844×390，`deviceScaleFactor=1`。
 - Y 单色：CFA 布局归一为单通道、LibRaw cdesc/filters 与 DNG 统一 CFAPattern 识别、去马赛克默认 BYP 且亮度直接展开为 RGB、raw-cfa 直方图与 SNR 只输出 Y。
 - 黑白电平默认：按位宽生成 1/16 满量程黑电平与 $2^{bits}-1$ 白电平（10-bit 64/1023，12-bit 256/4095）。
 - 黑电平补偿：数值测试验证 W/(W−B) 数字增益使满幅样本回到 1；v2→v3 迁移把旧数字增益有效值与补偿系数组合（含 bypass 与自定义增益），旧参数输出不变。
+- 高光过曝发粉：CCM 前将相机 RGB 上钳到 1；数值测试验证 WB 放大后的饱和样本 `[1.42, 1, 2.54]` 未经钳制会让绿色塌到 <0.5（发粉），钳制后经行和为 1 的相机矩阵回到中性白 `[1, 1, 1]`。
 - 分析 ROI 裁剪：预览坐标映射、raw-cfa 偶数像素对齐、无 ROI 时全图透传。
 - ColorChecker：透视网格采样 + 非对称相机矩阵往返；拟合 mean ΔE00 < 0.1（转置回归）；曝光 ×0.6/×1.6、WB 偏 R1.3/B0.8 时仍 <0.1；逐块权重 0 不参与拟合；目标饱和度/色调与标准指标；底部四中性块 WB 不把不同灰度误判为光照不均。
 - 悬停读数：WB 乘数归一化为 R:G:B 比值、CFA G1/G2 折叠为 G。

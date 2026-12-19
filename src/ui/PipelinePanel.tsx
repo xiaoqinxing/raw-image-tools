@@ -280,7 +280,7 @@ function StageControls({ stage }: { stage: StageId }) {
         {doc.colorChecker.fit ? (
           <div className="kv"><span>拟合 ΔE00</span><span className="mono">mean {doc.colorChecker.fit.meanDE00.toFixed(2)} / max {doc.colorChecker.fit.maxDE00.toFixed(2)}</span></div>
         ) : null}
-        <div className="text-[11px] leading-4 text-ink-500">CCM 现在是相机 Profile：相机 RGB → 线性 sRGB。ColorChecker 拟合直接得到该矩阵。</div>
+        <div className="text-[11px] leading-4 text-ink-500">CCM 现在是相机 Profile：相机 RGB → 线性 sRGB；矩阵输入上钳到满量程 1，避免过曝高光经负系数放大后发粉。ColorChecker 拟合直接得到该矩阵。</div>
         {doc.meta.color?.warnings?.length ? <div className="text-[11px] leading-4 text-[#ffca7a]">{doc.meta.color.warnings.slice(0, 3).join(' ')}</div> : null}
       </div>
     );

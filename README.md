@@ -68,7 +68,7 @@ RAW Lab 反过来，把 **从 CFA 到 sRGB 的整条 ISP 管线摊开给你看**
 | 4 | 数字增益 | raw CFA | 全局增益；WB 之后、去马赛克之前；默认开启并按 W/(W−B) 补偿黑电平扣除，避免过曝高光发粉 |
 | 5 | 去马赛克 | camera RGB | Fast：GPU MHC（5×5 Malvar-He-Cutler）/ Bilinear；Quality：Worker/CPU 净室 AHD 近似 |
 | 6 | 降噪 | camera RGB | Guided（亮度/色度分离）或 Bilateral（可分离交叉双边近似），GPU 多 pass |
-| 7 | CCM | camera RGB → linear sRGB | DNG ForwardMatrix / ColorMatrix 相机 Profile、手动 3×3、ColorChecker 拟合 |
+| 7 | CCM | camera RGB → linear sRGB | DNG ForwardMatrix / ColorMatrix 相机 Profile、手动 3×3、ColorChecker 拟合；矩阵输入上钳到 1，避免过曝高光经负系数 CCM 发粉 |
 | 8 | Gamma | linear sRGB → display sRGB | sRGB / Gamma 2.2 / Linear；bypass 时按线性值直接显示（工具栏标记 LINEAR） |
 | 9 | 色调曲线 | display sRGB | RGB 复合 + R/G/B 单通道单调三次曲线；端点可调黑白；LUT ≤4096；依赖 Gamma 阶段 |
 | 10 | CSC | display sRGB → YUV → display sRGB | BT.709 / BT.601 / BT.2020 标准矩阵 + 饱和度 / 对比度 / 色调 / 亮度（Gamma 编码域） |

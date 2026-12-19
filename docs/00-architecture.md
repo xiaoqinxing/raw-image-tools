@@ -788,6 +788,7 @@ R/B 在 G、R 在 B 的核按论文方向旋转；实现中用 4 个方向变体
 ### 5.7 Stage 7：CCM（相机 Profile）与 Stage 10：CSC（YUV 调整）
 
 - CCM：相机 RGB → 线性 sRGB 的输入 Profile。优先 DNG `ForwardMatrix`，否则 `ColorMatrix` 求逆并按校准光源做 Bradford 适应；缺失时单位阵 + 警告。可手动覆盖或由 ColorChecker 拟合。
+- 矩阵输入先在满量程 1 上钳：传感器饱和像素经 WB 后会变成 `[1.42, 1, 2.54]` 这类不等高值，若直接送入含负系数的 CCM 会得到 `[1.55, 0.085, 4.18]`，剪切后变成品红/粉色高光。钳到 `[1, 1, 1]` 后由行和为 1 的相机 Profile 映射为中性白；低于 1 的正常像素不受影响。
 - CSC：在 Gamma 与色调曲线之后、display-sRGB 域执行 `RGB → YUV → 调整 → YUV → RGB`。标准矩阵由色域决定（BT.709 / BT.601 625-line / BT.2020），不可手改。
 - 四个调整在 YUV 域合成一个仿射变换：
   \[

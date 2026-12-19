@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { applyLevelsFlatWb } from '../../src/core/pipeline/cpu';
+import { applyCcmStage, applyLevelsFlatWb } from '../../src/core/pipeline/cpu';
 import { createDefaultParams } from '../../src/core/pipeline/params';
+import { mul3Vec } from '../../src/core/color/matrices';
 import { cfaChannelAt, makeCfaLayout } from '../../src/core/raw/cfa';
-import type { RawImage } from '../../src/core/types';
+import type { Mat3, RawImage } from '../../src/core/types';
 
 function makeRaw(value: number): RawImage {
   const width = 4;
@@ -94,5 +95,26 @@ describe('levels and digital gain reference pipeline', () => {
     expect(uncompensated[1]).toBeCloseTo((4095 - 256) / 4095, 6);
     expect(uncompensated[1]).toBeLessThan(1);
     expect(uncompensated[3]).toBeGreaterThan(1);
+  });
+
+  it('clamps WB-amplified clipped camera RGB before the CCM so highlights stay neutral', () => {
+    // Row sums are 1, with negative off-diagonals like a camera profile.
+    const ccm: Mat3 = [
+      1.6, -0.5, -0.1,
+      -0.4, 1.8, -0.4,
+      -0.1, -0.7, 1.8,
+    ];
+    // A sensor-clipped pixel after levels/digital gain is [1, 1, 1]; WB pushes
+    // R and B above 1 while green stays 1 (AsShotNeutral ~ [0.705, 1, 0.394]).
+    const wbCamera: [number, number, number] = [1 / 0.705234, 1, 1 / 0.394453];
+    const unclamped = mul3Vec(ccm, wbCamera);
+    expect(unclamped[0]).toBeGreaterThan(1);
+    expect(unclamped[1]).toBeLessThan(0.5);
+    expect(unclamped[2]).toBeGreaterThan(1);
+
+    const neutral = applyCcmStage(ccm, wbCamera);
+    expect(neutral[0]).toBeCloseTo(1, 12);
+    expect(neutral[1]).toBeCloseTo(1, 12);
+    expect(neutral[2]).toBeCloseTo(1, 12);
   });
 });
