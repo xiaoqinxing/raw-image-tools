@@ -40,8 +40,28 @@ jobs:
           chmod 644 ~/.ssh/known_hosts
       - name: Deploy static files
         run: |
+          KEY="$HOME/.ssh/id_ed25519"
+          SSH_OPTS="-i $KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes"
+          REMOTE=root@qinxing.xyz
+          # Caddy serves the qdeploy release symlink under /srv/sites/raw-image,
+          # so stage dist on the server and deploy it through the local qdeploy
+          # CLI. dist/qdeploy.json carries the site domain/headers/cache rules.
+          ssh $SSH_OPTS "$REMOTE" 'rm -rf /tmp/rawlab-dist && mkdir -p /tmp/rawlab-dist'
           rsync -az --delete --chmod=D755,F644 \
-            -e 'ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes' \
-            dist/ root@qinxing.xyz:/srv/raw-image.li.qinxing.xyz/
+            -e "ssh $SSH_OPTS" \
+            dist/ "$REMOTE:/tmp/rawlab-dist/"
+          ssh $SSH_OPTS "$REMOTE" '/opt/qinxing-deploy/bin/deploy /tmp/rawlab-dist --name raw-image --no-verify'
+          ssh $SSH_OPTS "$REMOTE" 'rm -rf /tmp/rawlab-dist'
       - name: Verify live site
-        run: curl -fsS --retry 5 --retry-delay 2 https://raw-image.li.qinxing.xyz/ -o /dev/null
+        run: |
+          ASSET=$(grep -oE '/assets/index-[^"]+\.js' dist/index.html | head -n 1)
+          test -n "$ASSET"
+          for attempt in $(seq 1 15); do
+            if curl -fsS https://raw-image.li.qinxing.xyz/ | grep -Fq "$ASSET"; then
+              curl -fsS "https://raw-image.li.qinxing.xyz$ASSET" -o /dev/null
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "live site did not serve expected asset $ASSET" >&2
+          exit 1

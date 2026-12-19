@@ -202,7 +202,7 @@ GitHub Actions 在每次 push / PR 时执行 Vitest、生产构建与 Playwright
 
 `main` 分支的每次 push 会触发两条自动发布链路：
 
-1. **生产站点**：`.github/workflows/deploy.yml` 构建 `dist/`，通过 **SSH 密钥认证**（不是密码）rsync 到 `root@qinxing.xyz:/srv/raw-image.li.qinxing.xyz/`，更新 **<https://raw-image.li.qinxing.xyz>**。Caddy 继续负责 HTTPS、WASM MIME 与缓存头。
+1. **生产站点**：`.github/workflows/deploy.yml` 构建 `dist/`，通过 **SSH 密钥认证**（不是密码）上传到 `root@qinxing.xyz` 的临时目录，再调用服务器上的 qdeploy CLI 发布到 `/srv/sites/raw-image/current`（`public/qdeploy.json` 定义域名、响应头与缓存规则），更新 **<https://raw-image.li.qinxing.xyz>**。工作流会校验线上首页引用了本次构建的 JS 资源，避免旧目录或缓存导致“部署成功但页面没变”。Caddy 负责 HTTPS、WASM MIME 与缓存头。
 2. **GitHub Pages 镜像**：`.github/workflows/pages.yml` 以 `/raw-image-tools/` 为 base 构建，发布到 <https://xiaoqinxing.github.io/raw-image-tools/>。
 
 ```bash

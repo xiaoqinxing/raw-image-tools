@@ -105,8 +105,8 @@ npm run build
 
 ## 部署
 
-- 生产入口：<https://raw-image.li.qinxing.xyz>，由 `root@qinxing.xyz` 上的 Caddy 提供服务。
-- `main` push 后由 `.github/workflows/deploy.yml` 构建并通过 SSH 密钥 rsync 到 `/srv/raw-image.li.qinxing.xyz`；禁止使用密码登录。
+- 生产入口：<https://raw-image.li.qinxing.xyz>，由 `root@qinxing.xyz` 上的 Caddy 提供，读取 qdeploy 的 `/srv/sites/raw-image/current` 发布软链。
+- `main` push 后由 `.github/workflows/deploy.yml` 构建并通过 SSH 密钥上传 `dist/`，再调用服务器上的 qdeploy CLI 发布（`public/qdeploy.json` 是站点 manifest）；禁止使用密码登录。不要再 rsync 到旧目录 `/srv/raw-image.li.qinxing.xyz`（Caddy 已不再读取）。
 - `.github/workflows/pages.yml` 同时发布 GitHub Pages 镜像：<https://xiaoqinxing.github.io/raw-image-tools/>，构建时设置 `PAGES_BASE=/raw-image-tools/`。
 - 生产构建使用根路径 base；不要提交 `public/CNAME` 或把自定义域名指向 GitHub Pages。
 - 不要把 SSH 私钥、Token 或 Caddy 私密配置提交到仓库；工作流只从 GitHub Secrets 读取。
