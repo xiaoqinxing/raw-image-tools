@@ -54,6 +54,7 @@ RAW Lab 反过来，把 **从 CFA 到 sRGB 的整条 ISP 管线摊开给你看**
 - **导入即体检**：逐通道 min/p1/p50/p99/max、黑/白电平越界比例、G1/G2 一致性、字节差、警告与修正建议。
 - **CFA 伪彩预览**：默认开启，切到 RAW / 平场 / 白平衡阶段即可确认 Bayer 相位与数据排布；Y 单色输入使用中性伪彩。
 - **未执行项透明提示**：OpcodeList、LinearizationTable、BlackLevelDelta 等 DNG 标签不会静默忽略。
+- **相机控制台联动**：从 camera-console 的 RAW 取证面板点击“分析”时，新标签页通过 `postMessage` 直接接收浏览器端生成的 DNG 并自动导入（`rawlab:ready`/`rawlab:import` 握手，ArrayBuffer 本页内 transfer，不经过 URL 或服务器）。
 
 ### 固定 12 阶段 ISP 管线
 

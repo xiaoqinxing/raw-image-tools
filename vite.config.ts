@@ -78,12 +78,6 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
-    headers: {
-      // Not required for the app (all buffers are transferable), but harmless
-      // and useful for future WASM threading experiments.
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
-    },
   },
   worker: {
     format: 'es',

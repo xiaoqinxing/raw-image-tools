@@ -14,8 +14,9 @@ viewport 1440×900 / 1024×768 / 390×844 / 844×390，`deviceScaleFactor=1`。
 
 | 套件 | 数量 | 结果 |
 |------|------|------|
-| Vitest 单元/数值 | 164 | 全部通过 |
+| Vitest 单元/数值 | 167 | 全部通过（含 camera-console RAW Lab 握手桥 3 项） |
 | Playwright E2E：DNG 导入 / 阶段 / 16-bit 导出 / 工程保存 | 1 | 通过 |
+| Playwright E2E：camera-console RAW Lab 桥接自动导入 | 1 | 通过 |
 | Playwright E2E：裸 RAW 导入 + 错误配置 | 1 | 通过 |
 | Playwright E2E：裸 RAW 黑白电平随位宽默认 | 1 | 通过 |
 | Playwright E2E：裸 RAW Y 单色导入 | 1 | 通过 |
@@ -37,7 +38,7 @@ viewport 1440×900 / 1024×768 / 390×844 / 844×390，`deviceScaleFactor=1`。
 | Playwright E2E：数字增益阶段 + CSC YUV 调整/色域标准 | 2 | 通过 |
 | Playwright E2E：ROI 默认全图 + 框选限制 | 1 | 通过 |
 | Playwright E2E：色调曲线编辑 / 单通道 / 重置 / Gamma 门控 | 1 | 通过 |
-| **E2E 合计** | **25** | **全部通过** |
+| **E2E 合计** | **26** | **全部通过** |
 
 覆盖的数值测试：
 
