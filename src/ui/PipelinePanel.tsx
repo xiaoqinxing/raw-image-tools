@@ -3,6 +3,7 @@ import { useActiveDoc, useStore } from '../state/store';
 import { STAGE_LABELS, STAGE_ORDER, effectiveCscTransform, stageIsActive } from '../core/pipeline/params';
 import { deriveCscFromDng } from '../core/color/matrices';
 import { CSC_STANDARD_LABELS, CSC_STANDARDS } from '../core/color/yuv';
+import { blackLevelCompensationGain } from '../core/raw/levels';
 import { applyFittedCcm, attachFlat, renderActive, updateStageAndRender, setStageBypassAndRender, fitColorChecker, savePreset, applyPreset, exportPresets, importPresets, deletePreset } from '../services/editor';
 import { Button, NumberField, Section, Segmented, SliderField, Toggle } from './controls';
 import { ToneCurveEditor } from './ToneCurveEditor';
@@ -131,7 +132,7 @@ function StageControls({ stage }: { stage: StageId }) {
         )}
         <Toggle on={doc.params.levels.clampNegative} onChange={(v) => updateStageAndRender('levels', { clampNegative: v })} label="扣除负值" />
         <div className="kv"><span>来源</span><span className="mono">{doc.params.levels.source}</span></div>
-        <div className="text-[11px] leading-4 text-ink-500">Bypass 时按 0 / 位宽最大 DN 归一化（10-bit 1023、12-bit 4095），保证后续阶段仍可运行。</div>
+        <div className="text-[11px] leading-4 text-ink-500">只做黑电平扣除与白电平归一化（输出上限 (W−B)/W）；默认由数字增益按 W/(W−B) 补回满量程。Bypass 时按 0 / 位宽最大 DN 归一化（10-bit 1023、12-bit 4095），保证后续阶段仍可运行。</div>
       </div>
     );
   }
@@ -186,6 +187,7 @@ function StageControls({ stage }: { stage: StageId }) {
     );
   }
   if (stage === 'digitalGain') {
+    const compensation = blackLevelCompensationGain(doc.params.levels.black, doc.params.levels.white);
     return (
       <div className="space-y-2">
         <SliderField
@@ -197,10 +199,12 @@ function StageControls({ stage }: { stage: StageId }) {
           format={(v) => `${v.toFixed(2)}×`}
           onChange={(v) => updateStageAndRender('digitalGain', { global: v })}
         />
-        <div className="flex gap-2">
-          <Button className="btn-xs" onClick={() => updateStageAndRender('digitalGain', { global: 1 })}>重置 1×</Button>
+        <div className="kv"><span>黑电平补偿</span><span className="mono">{compensation.toFixed(4)}×</span></div>
+        <div className="flex flex-wrap gap-2">
+          <Button className="btn-xs" onClick={() => updateStageAndRender('digitalGain', { global: compensation, bypass: false })}>按黑电平补偿</Button>
+          <Button className="btn-xs" onClick={() => updateStageAndRender('digitalGain', { global: 1 })}>设为 1×</Button>
         </div>
-        <div className="text-[11px] leading-4 text-ink-500">全局数字增益，在 WB 之后、去马赛克之前作用于 RAW CFA。默认 BYP 以避免额外 GPU pass。</div>
+        <div className="text-[11px] leading-4 text-ink-500">ISP 默认开启数字增益：WB 之后、去马赛克之前作用于 RAW CFA；黑电平扣除后按 W/(W−B) 补回满量程。增益不足会让白电平上限低于 1，经 WB/CCM 后过曝区域容易发粉。</div>
       </div>
     );
   }

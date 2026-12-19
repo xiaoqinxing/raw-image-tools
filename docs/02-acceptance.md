@@ -1,6 +1,6 @@
 # 实现与验收记录
 
-日期：2026-11-07（初始基线）；2026-11-17 增补色调曲线与 Y 单色输入验收
+日期：2026-11-07（初始基线）；2026-11-17 增补色调曲线与 Y 单色输入验收；2026-12-19 增补黑电平补偿数字增益验收
 版本：0.1.0（当前版本由构建自动生成）
 环境：Linux，Node 22.22.3，无头 Chromium（headless shell 1248），
 `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`，
@@ -14,7 +14,7 @@ viewport 1440×900 / 1024×768 / 390×844 / 844×390，`deviceScaleFactor=1`。
 
 | 套件 | 数量 | 结果 |
 |------|------|------|
-| Vitest 单元/数值 | 167 | 全部通过（含 camera-console RAW Lab 握手桥 3 项） |
+| Vitest 单元/数值 | 172 | 全部通过（含 camera-console RAW Lab 握手桥 3 项） |
 | Playwright E2E：DNG 导入 / 阶段 / 16-bit 导出 / 工程保存 | 1 | 通过 |
 | Playwright E2E：camera-console RAW Lab 桥接自动导入 | 1 | 通过 |
 | Playwright E2E：裸 RAW 导入 + 错误配置 | 1 | 通过 |
@@ -47,6 +47,7 @@ viewport 1440×900 / 1024×768 / 390×844 / 844×390，`deviceScaleFactor=1`。
 - 裸 RAW：u16 LE/BE、左/右对齐、packed 10/12/14-bit LSB/MSB、MIPI RAW10/12/14、header/stride/active crop/CFA 相位、截断与非法电平。
 - Y 单色：CFA 布局归一为单通道、LibRaw cdesc/filters 与 DNG 统一 CFAPattern 识别、去马赛克默认 BYP 且亮度直接展开为 RGB、raw-cfa 直方图与 SNR 只输出 Y。
 - 黑白电平默认：按位宽生成 1/16 满量程黑电平与 $2^{bits}-1$ 白电平（10-bit 64/1023，12-bit 256/4095）。
+- 黑电平补偿：数值测试验证 W/(W−B) 数字增益使满幅样本回到 1；v2→v3 迁移把旧数字增益有效值与补偿系数组合（含 bypass 与自定义增益），旧参数输出不变。
 - 分析 ROI 裁剪：预览坐标映射、raw-cfa 偶数像素对齐、无 ROI 时全图透传。
 - ColorChecker：透视网格采样 + 非对称相机矩阵往返；拟合 mean ΔE00 < 0.1（转置回归）；曝光 ×0.6/×1.6、WB 偏 R1.3/B0.8 时仍 <0.1；逐块权重 0 不参与拟合；目标饱和度/色调与标准指标；底部四中性块 WB 不把不同灰度误判为光照不均。
 - 悬停读数：WB 乘数归一化为 R:G:B 比值、CFA G1/G2 折叠为 G。
@@ -115,7 +116,7 @@ AHD Quality：
 | DNG 缺 BlackLevel/WhiteLevel | 通过 | 按位宽默认值填充并给出警告 |
 | 固定 12 阶段、逐阶段 bypass/调参/查看 | 通过 | 预览与全分辨率；色调曲线为独立显示域阶段 |
 | 阶段 A/B / 快照 A/B / 闪烁 / 可拖分割线 | 通过 | 手动验证 + 差异 E2E |
-| 平场、灰点 WB、数字增益、guided/bilateral 降噪 | 通过 | 平场兼容性检查；灰点读取线性 RAW 阶段；数字增益 E2E |
+| 平场、灰点 WB、数字增益默认补偿黑电平、guided/bilateral 降噪 | 通过 | 平场兼容性检查；灰点读取线性 RAW 阶段；默认数字增益补偿与 v2→v3 迁移有单元测试，数字增益 E2E |
 | Fast MHC/Bilinear GPU；Quality AHD CPU | 通过 | AHD 为净室近似 |
 | CCM 相机 Profile 手动/DNG/拟合、色调曲线、CSC YUV 调整、USM、裁剪、8/16-bit PNG、任意阶段导出 | 通过 | 16-bit 无 ICC；RAW 阶段灰度；曲线 E2E；CSC E2E |
 | 直方图/悬停读数/SNR/MTF/波形/噪声频谱/ColorChecker/差异 | 通过 | 差异为 A vs bypass/快照；分析面板默认折叠，展开后随参数或共享 ROI 自动刷新 |

@@ -200,7 +200,7 @@ export interface FlatField {
 }
 
 export interface PipelineParams {
-  schemaVersion: 2;
+  schemaVersion: 3;
   levels: {
     bypass: boolean;
     black: Vec4;
@@ -223,7 +223,7 @@ export interface PipelineParams {
   };
   digitalGain: {
     bypass: boolean;
-    /** Global digital gain applied to every RAW CFA sample. */
+    /** Global digital gain applied to every RAW CFA sample after WB. */
     global: number;
   };
   demosaic: {

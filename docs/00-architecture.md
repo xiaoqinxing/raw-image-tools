@@ -419,7 +419,7 @@ interface PipelineParams {
 | 1 | levels | raw DN → raw-cfa | 是 | 0 | 黑电平扣除、白电平归一化；可 fuse 到 2/3 |
 | 2 | flat | raw-cfa → raw-cfa | 是 | 0 | 采样平场，逐像素 gain；零值保护 |
 | 3 | wb | raw-cfa → raw-cfa | 是 | 0 | 逐 CFA 乘增益，G=1 |
-| 4 | digitalGain | raw-cfa → raw-cfa | 是 | 0 | 全局增益，乘在 WB 后的 RAW CFA 上；默认 BYP |
+| 4 | digitalGain | raw-cfa → raw-cfa | 是 | 0 | 全局增益，乘在 WB 后的 RAW CFA 上；默认开启并补偿黑电平 W/(W−B) |
 | 5 | demosaic | raw-cfa → camera-rgb | Fast GPU / Quality CPU | 2–3 | Bilinear/MHC；AHD/RCD |
 | 6 | denoise | camera-rgb → camera-rgb | 是 | radius | 亮度/色度分离，guided/bilateral |
 | 7 | ccm | camera-rgb → linear-srgb | 是 | 0 | 相机 Profile：DNG ForwardMatrix/ColorMatrix，默认非单位阵 |
@@ -656,12 +656,21 @@ interface DiffResult extends AnalysisMeta {
 对每个 CFA 位置 c：
 
 \[
-x(p) = \frac{d(p) - B_c}{W_c - B_c}
+x(p) = \frac{d(p) - B_c}{W_c}
 \]
 
 - `B_c`、`W_c` 可为标量或逐 CFA；要求 `W_c > B_c`。
+- 这里只扣除黑电平并按白电平归一化；传感器满幅输出为 \((W_c - B_c)/W_c < 1\)。
+- Stage 4 数字增益默认开启，并以
+
+\[
+G_0 = \max_c \frac{W_c}{W_c - B_c}
+\]
+
+  补偿黑电平扣除（逐 CFA 电平一致时即 \(W/(W-B)\)），使满幅重新映射到 1；否则 WB 放大 R/B 后绿色通道仍低于 1，过曝区域经 CCM/显示剪切会发粉。逐通道系数不同时取最大值，保证每个通道至少回到满幅。
 - 默认保留负值（噪声/黑电平误差分析），在 gamma 前 clamp；UI 可切换 `clampNegative`。
 - 白电平可超过 1（高光余量），不在此处 clip；输出阶段/显示时 clamp。
+- 参数 schema v3 将原先折叠在 `(W-B)` 分母中的补偿移到 digitalGain；迁移旧工程/预设时会组合旧有效增益与补偿系数，保持最终输出不变。
 
 ### 5.3 Stage 2：平场/镜头暗影
 
@@ -1178,7 +1187,7 @@ d = |a-b|\cdot g
 | denoise guided | 60–120ms | 4–8 个 box/组合 pass |
 | CCM（相机 Profile） | 5–10ms | 1 个 3×3 pass |
 | CSC（YUV 调整） | 5–10ms | 1 个 3×3 + offset pass |
-| 数字增益（可选） | 2–5ms | 1 个 R16F pass，默认 BYP |
+| 数字增益（默认开启） | 2–5ms | 1 个 R16F pass，默认补偿黑电平 |
 | toneCurve（可选） | 3–8ms | 1 个 LUT 采样 pass，默认 BYP |
 | gamma + USM | 40–70ms | gamma + 2 次高斯 + 合成 |
 | 合成/显示 | 5–10ms | 缩放/方向 |

@@ -38,7 +38,7 @@ export function applyLevelsFlatWb(
     for (let x = 0; x < active.w; x++) {
       const ch = cfaChannelAt(raw.cfa, x, y);
       const d = raw.data[row + x];
-      let v = (d - black[ch]) / Math.max(1e-9, white[ch] - black[ch]);
+      let v = (d - black[ch]) / Math.max(1e-9, white[ch]);
       if (params.levels.clampNegative) v = Math.max(0, v);
       if (flatEnabled && flatRaw && flatGeometry) {
         const fRow = (flatGeometry.active.y + y) * flatGeometry.storedWidth + flatGeometry.active.x + x;

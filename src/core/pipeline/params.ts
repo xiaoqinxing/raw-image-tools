@@ -11,7 +11,7 @@ import type {
 import { deriveCscFromDng, IDENTITY3, matrixNearIdentity, mul3, sanitizeMat3 } from '../color/matrices';
 import { createIdentityToneCurvePoints, sanitizeToneCurvePointsSet } from '../color/tone-curve';
 import { cscTransform, type CscTransform } from '../color/yuv';
-import { defaultLevelsForBitDepth } from '../raw/levels';
+import { blackLevelCompensationGain, defaultLevelsForBitDepth } from '../raw/levels';
 import { isMonoCfa } from '../raw/cfa';
 
 export const STAGE_ORDER: StageId[] = [
@@ -125,12 +125,14 @@ export function createDefaultParams(raw?: RawImage): PipelineParams {
   const levels = raw
     ? defaultLevelsForBitDepth(raw.geometry.bitDepth)
     : { black: [0, 0, 0, 0] as Vec4, white: [65535, 65535, 65535, 65535] as Vec4 };
+  const black = raw?.levels.black ?? levels.black;
+  const white = raw?.levels.white ?? levels.white;
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     levels: {
       bypass: false,
-      black: raw?.levels.black ?? levels.black,
-      white: raw?.levels.white ?? levels.white,
+      black,
+      white,
       clampNegative: true,
       source: raw ? 'metadata' : 'custom',
     },
@@ -148,8 +150,8 @@ export function createDefaultParams(raw?: RawImage): PipelineParams {
       pick: null,
     },
     digitalGain: {
-      bypass: true,
-      global: 1,
+      bypass: false,
+      global: blackLevelCompensationGain(black, white),
     },
     demosaic: {
       bypass: mono,
@@ -263,24 +265,33 @@ function stageValue<T extends object>(base: T, input: unknown): T {
 }
 
 /**
- * Migrate v1 pipeline params to v2.
+ * Migrate v1/v2 pipeline params to v3.
  *
  * v1 split the camera -> linear sRGB matrix between CCM and CSC. v2 keeps that
  * transform in CCM (the camera profile) and turns CSC into a neutral YUV
  * adjustment stage. The migration composes the old active `CSC x CCM` so the
  * rendered colors stay identical.
+ *
+ * v3 moves the black-level compensation factor from the levels stage into the
+ * default digital gain: levels now outputs `(d - B) / W`, and digital gain
+ * restores white to 1 with `W / (W - B)`. Old params already had that factor
+ * folded into levels, so migration composes their effective gain with it to
+ * keep rendered output unchanged.
  */
 export function migrateParams(input: unknown): PipelineParams {
   const base = createDefaultParams();
   if (!isRecord(input)) return base;
 
   const legacy = input as Record<string, unknown>;
-  const isV1 = legacy.schemaVersion !== 2;
+  const version = typeof legacy.schemaVersion === 'number' && Number.isFinite(legacy.schemaVersion)
+    ? legacy.schemaVersion
+    : 1;
+  const isV1 = version < 2;
 
   const merged: PipelineParams = {
     ...base,
     ...(legacy as unknown as PipelineParams),
-    schemaVersion: 2,
+    schemaVersion: 3,
     levels: stageValue(base.levels, legacy.levels),
     flat: stageValue(base.flat, legacy.flat),
     wb: stageValue(base.wb, legacy.wb),
@@ -296,49 +307,61 @@ export function migrateParams(input: unknown): PipelineParams {
   };
   merged.toneCurve.points = sanitizeToneCurvePointsSet(merged.toneCurve.points);
 
-  if (!isV1) {
+  if (isV1) {
+    const oldCcm = isRecord(legacy.ccm) ? legacy.ccm : {};
+    const oldCsc = isRecord(legacy.csc) ? legacy.csc : {};
+    const ccmActive = oldCcm.bypass !== true;
+    const cscActive = oldCsc.bypass !== true;
+    const ccmMatrix = oldCcm.source === 'identity' ? IDENTITY3 : sanitizeMat3(oldCcm.matrix as Mat3);
+    const cscMatrix = oldCsc.source === 'identity' ? IDENTITY3 : sanitizeMat3(oldCsc.matrix as Mat3);
+    const total = mul3(cscActive ? cscMatrix : IDENTITY3, ccmActive ? ccmMatrix : IDENTITY3);
+    const active = ccmActive || cscActive;
+    const nearIdentity = matrixNearIdentity(total);
+    const source: PipelineParams['ccm']['source'] = !active || nearIdentity
+      ? 'identity'
+      : oldCcm.source === 'identity' && oldCsc.source === 'dng'
+        ? 'dng'
+        : oldCcm.source === 'fit'
+          ? 'fit'
+          : 'manual';
+
+    merged.ccm = {
+      bypass: !active,
+      source,
+      matrix: nearIdentity ? ([...IDENTITY3] as Mat3) : total,
+      fitId: typeof oldCcm.fitId === 'string' ? oldCcm.fitId : undefined,
+    };
+    merged.csc = { ...base.csc, bypass: false };
+  }
+
+  merged.levels.black = sanitizeVec4(merged.levels.black, [0, 0, 0, 0]);
+  merged.levels.white = sanitizeVec4(merged.levels.white, [65535, 65535, 65535, 65535]);
+  merged.wb.multipliers = sanitizeVec4(merged.wb.multipliers, [1, 1, 1, 1]);
+  merged.ccm.matrix = sanitizeMat3(merged.ccm.matrix);
+  const standard: CscStandard = merged.csc.standard === 'bt601' || merged.csc.standard === 'bt2020' ? merged.csc.standard : 'bt709';
+  merged.csc.standard = standard;
+  merged.csc.saturation = clampNumber(merged.csc.saturation, 0, 200, 100);
+  merged.csc.contrast = clampNumber(merged.csc.contrast, 0, 200, 100);
+  merged.csc.hue = clampNumber(merged.csc.hue, -180, 180, 0);
+  merged.csc.brightness = clampNumber(merged.csc.brightness, -100, 100, 0);
+
+  if (version >= 3) {
     merged.digitalGain = {
       bypass: merged.digitalGain.bypass === true,
       global: clampNumber(merged.digitalGain.global, 0, 8, 1),
     };
-    merged.wb.multipliers = sanitizeVec4(merged.wb.multipliers, [1, 1, 1, 1]);
-    merged.levels.black = sanitizeVec4(merged.levels.black, [0, 0, 0, 0]);
-    merged.levels.white = sanitizeVec4(merged.levels.white, [65535, 65535, 65535, 65535]);
-    merged.ccm.matrix = sanitizeMat3(merged.ccm.matrix);
-    const standard: CscStandard = merged.csc.standard === 'bt601' || merged.csc.standard === 'bt2020' ? merged.csc.standard : 'bt709';
-    merged.csc.standard = standard;
-    merged.csc.saturation = clampNumber(merged.csc.saturation, 0, 200, 100);
-    merged.csc.contrast = clampNumber(merged.csc.contrast, 0, 200, 100);
-    merged.csc.hue = clampNumber(merged.csc.hue, -180, 180, 0);
-    merged.csc.brightness = clampNumber(merged.csc.brightness, -100, 100, 0);
     return merged;
   }
 
-  const oldCcm = isRecord(legacy.ccm) ? legacy.ccm : {};
-  const oldCsc = isRecord(legacy.csc) ? legacy.csc : {};
-  const ccmActive = oldCcm.bypass !== true;
-  const cscActive = oldCsc.bypass !== true;
-  const ccmMatrix = oldCcm.source === 'identity' ? IDENTITY3 : sanitizeMat3(oldCcm.matrix as Mat3);
-  const cscMatrix = oldCsc.source === 'identity' ? IDENTITY3 : sanitizeMat3(oldCsc.matrix as Mat3);
-  const total = mul3(cscActive ? cscMatrix : IDENTITY3, ccmActive ? ccmMatrix : IDENTITY3);
-  const active = ccmActive || cscActive;
-  const nearIdentity = matrixNearIdentity(total);
-  const source: PipelineParams['ccm']['source'] = !active || nearIdentity
-    ? 'identity'
-    : oldCcm.source === 'identity' && oldCsc.source === 'dng'
-      ? 'dng'
-      : oldCcm.source === 'fit'
-        ? 'fit'
-        : 'manual';
-
-  merged.ccm = {
-    bypass: !active,
-    source,
-    matrix: nearIdentity ? ([...IDENTITY3] as Mat3) : total,
-    fitId: typeof oldCcm.fitId === 'string' ? oldCcm.fitId : undefined,
+  const oldGain = isRecord(legacy.digitalGain) ? legacy.digitalGain : null;
+  const oldEffectiveGain = oldGain && oldGain.bypass !== true
+    ? clampNumber(oldGain.global, 0, 8, 1)
+    : 1;
+  const compensation = blackLevelCompensationGain(merged.levels.black, merged.levels.white);
+  merged.digitalGain = {
+    bypass: false,
+    global: clampNumber(oldEffectiveGain * compensation, 0, 8, compensation),
   };
-  merged.csc = { ...base.csc, bypass: false };
-  merged.digitalGain = { ...base.digitalGain };
   return merged;
 }
 

@@ -23,3 +23,29 @@ export function defaultLevelsForBitDepth(bitDepth: number): { black: Vec4; white
     white: [white, white, white, white],
   };
 }
+
+/**
+ * Digital gain that restores full scale after black-level subtraction.
+ *
+ * Levels outputs `(d - black) / white`, so sensor white ends at
+ * `(white - black) / white < 1`. A digital gain of `white / (white - black)`
+ * maps saturated samples back to 1. Without it the green channel can stay
+ * below 1 while WB-amplified red/blue clip, which turns clipped highlights
+ * pink. When per-CFA levels differ, use the largest factor so every channel
+ * reaches full scale.
+ */
+export function blackLevelCompensationGain(black: Vec4, white: Vec4): number {
+  let gain = 1;
+  let found = false;
+  for (let i = 0; i < 4; i++) {
+    const w = white[i];
+    const b = black[i];
+    const span = w - b;
+    if (!Number.isFinite(w) || !Number.isFinite(b) || !(w > 0) || !(span > 1e-9)) continue;
+    const factor = w / span;
+    if (!Number.isFinite(factor) || factor <= 0) continue;
+    gain = found ? Math.max(gain, factor) : factor;
+    found = true;
+  }
+  return Math.max(0, Math.min(8, gain));
+}

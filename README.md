@@ -65,7 +65,7 @@ RAW Lab 反过来，把 **从 CFA 到 sRGB 的整条 ISP 管线摊开给你看**
 | 1 | 黑/白电平 | raw CFA | GPU R16F |
 | 2 | 平场 / 镜头暗影 | raw CFA | GPU 逐 CFA 增益，强度 / epsilon / max gain |
 | 3 | 白平衡 | raw CFA | As Shot、手动、灰点吸管 |
-| 4 | 数字增益 | raw CFA | 全局增益；WB 之后、去马赛克之前，默认 BYP |
+| 4 | 数字增益 | raw CFA | 全局增益；WB 之后、去马赛克之前；默认开启并按 W/(W−B) 补偿黑电平扣除，避免过曝高光发粉 |
 | 5 | 去马赛克 | camera RGB | Fast：GPU MHC（5×5 Malvar-He-Cutler）/ Bilinear；Quality：Worker/CPU 净室 AHD 近似 |
 | 6 | 降噪 | camera RGB | Guided（亮度/色度分离）或 Bilateral（可分离交叉双边近似），GPU 多 pass |
 | 7 | CCM | camera RGB → linear sRGB | DNG ForwardMatrix / ColorMatrix 相机 Profile、手动 3×3、ColorChecker 拟合 |

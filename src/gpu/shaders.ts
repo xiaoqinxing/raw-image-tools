@@ -32,7 +32,7 @@ void main() {
   ivec2 sp = p + uOrigin;
   int c = siteAt(p);
   float d = float(texelFetch(uRaw, sp, 0).r);
-  float v = (d - uBlack[c]) / max(1e-9, uWhite[c] - uBlack[c]);
+  float v = (d - uBlack[c]) / max(1e-9, uWhite[c]);
   if (uClampNegative == 1) v = max(v, 0.0);
   outColor = vec4(v, 0.0, 0.0, 1.0);
 }

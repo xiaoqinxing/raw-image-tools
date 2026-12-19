@@ -8,11 +8,11 @@ import type { RawImage } from '../../src/core/types';
 describe('pipeline params', () => {
   it('creates sane defaults without RAW metadata', () => {
     const p = createDefaultParams();
-    expect(p.schemaVersion).toBe(2);
+    expect(p.schemaVersion).toBe(3);
     expect(p.levels.black).toEqual([0, 0, 0, 0]);
     expect(p.levels.white).toEqual([65535, 65535, 65535, 65535]);
     expect(p.wb.multipliers).toEqual([1, 1, 1, 1]);
-    expect(p.digitalGain.bypass).toBe(true);
+    expect(p.digitalGain.bypass).toBe(false);
     expect(p.digitalGain.global).toBe(1);
     expect(p.demosaic.algorithm).toBe('mhc');
     expect(p.ccm.source).toBe('identity');
@@ -27,12 +27,28 @@ describe('pipeline params', () => {
     expect(STAGE_ORDER.indexOf('toneCurve')).toBe(STAGE_ORDER.indexOf('csc') - 1);
   });
 
+  it('enables black-level compensation through digital gain by default', () => {
+    const raw = {
+      cfa: makeCfaLayout('RGGB'),
+      color: null,
+      wb: { asShot: null, source: 'none' },
+      geometry: { bitDepth: 12 },
+      levels: { black: [256, 256, 256, 256], white: [4095, 4095, 4095, 4095] },
+    } as unknown as RawImage;
+    const p = createDefaultParams(raw);
+    expect(p.digitalGain.bypass).toBe(false);
+    expect(p.digitalGain.global).toBeCloseTo(4095 / 3839, 12);
+    // levels maps white DN to (W - B) / W; the default digital gain restores 1.
+    expect(((4095 - 256) / 4095) * digitalGainFor(p)).toBeCloseTo(1, 12);
+  });
+
   it('applies global digital gain only when the stage is enabled', () => {
     const p = createDefaultParams();
     expect(digitalGainFor(p)).toBe(1);
-    p.digitalGain.bypass = false;
     p.digitalGain.global = 2.5;
     expect(digitalGainFor(p)).toBe(2.5);
+    p.digitalGain.bypass = true;
+    expect(digitalGainFor(p)).toBe(1);
   });
 
   it('bypasses a stage immutably', () => {
@@ -46,10 +62,12 @@ describe('pipeline params', () => {
     const p = createDefaultParams();
     expect(stageIsActive(p, 'gamma', false)).toBe(true);
     expect(stageIsActive(p, 'csc', false)).toBe(true);
-    expect(stageIsActive(p, 'digitalGain', false)).toBe(false); // bypassed by default
+    expect(stageIsActive(p, 'digitalGain', false)).toBe(true); // enabled by default
     expect(stageIsActive(p, 'sharpen', false)).toBe(false); // sharpen is bypassed by default
     p.sharpen.bypass = false;
     expect(stageIsActive(p, 'sharpen', false)).toBe(true);
+    p.digitalGain.bypass = true;
+    expect(stageIsActive(p, 'digitalGain', false)).toBe(false);
     p.digitalGain.bypass = false;
     expect(stageIsActive(p, 'digitalGain', false)).toBe(true);
     p.gamma.bypass = true;
@@ -82,6 +100,8 @@ describe('pipeline params', () => {
       levels: { black: [256, 256, 256, 256], white: [4095, 4095, 4095, 4095] },
     } as unknown as RawImage;
     const p = createDefaultParams(raw);
+    expect(p.digitalGain.bypass).toBe(false);
+    expect(p.digitalGain.global).toBeCloseTo(4095 / 3839, 12);
     expect(p.wb.bypass).toBe(true);
     expect(p.wb.multipliers).toEqual([1, 1, 1, 1]);
     expect(p.ccm.bypass).toBe(true);
@@ -126,10 +146,11 @@ describe('pipeline params', () => {
     expect(neutral.offset).toEqual([0, 0, 0]);
   });
 
-  it('adds identity tone curves to older v2 params and sanitizes imported curves', () => {
+  it('adds identity tone curves to older v3 params and sanitizes imported curves', () => {
     const old = createDefaultParams();
     delete (old as Partial<typeof old>).toneCurve;
     const migrated = migrateParams(old);
+    expect(migrated.schemaVersion).toBe(3);
     expect(migrated.toneCurve.bypass).toBe(true);
     expect(migrated.toneCurve.points).toEqual(createIdentityToneCurvePoints());
 
@@ -148,7 +169,29 @@ describe('pipeline params', () => {
     ]);
   });
 
-  it('migrates v1 CSC + CCM into the v2 camera profile and keeps the total color transform', () => {
+  it('migrates v2 levels-normalized params into the compensation digital gain', () => {
+    const base = createDefaultParams();
+    const old = {
+      ...base,
+      schemaVersion: 2,
+      levels: { ...base.levels, black: [256, 256, 256, 256], white: [4095, 4095, 4095, 4095] },
+      digitalGain: { bypass: true, global: 1 },
+    };
+    const migrated = migrateParams(old);
+    expect(migrated.schemaVersion).toBe(3);
+    expect(migrated.digitalGain.bypass).toBe(false);
+    expect(migrated.digitalGain.global).toBeCloseTo(4095 / 3839, 12);
+
+    const custom = migrateParams({ ...old, digitalGain: { bypass: false, global: 2 } });
+    expect(custom.digitalGain.bypass).toBe(false);
+    expect(custom.digitalGain.global).toBeCloseTo((2 * 4095) / 3839, 12);
+
+    const bypassed = migrateParams({ ...old, digitalGain: { bypass: true, global: 5 } });
+    expect(bypassed.digitalGain.bypass).toBe(false);
+    expect(bypassed.digitalGain.global).toBeCloseTo(4095 / 3839, 12);
+  });
+
+  it('migrates v1 CSC + CCM into the v3 camera profile and keeps the total color transform', () => {
     const old = {
       ...createDefaultParams(),
       schemaVersion: 1,
@@ -156,9 +199,10 @@ describe('pipeline params', () => {
       csc: { bypass: false, source: 'dng', matrix: [1.1, -0.1, 0.02, -0.05, 1.08, -0.03, 0.02, -0.06, 1.04], adaptation: 'bradford' },
     };
     const migrated = migrateParams(old);
-    expect(migrated.schemaVersion).toBe(2);
+    expect(migrated.schemaVersion).toBe(3);
     expect(migrated.ccm.source).toBe('manual');
-    expect(migrated.digitalGain.bypass).toBe(true);
+    expect(migrated.digitalGain.bypass).toBe(false);
+    expect(migrated.digitalGain.global).toBe(1);
     expect(migrated.csc.standard).toBe('bt709');
     const expected = [
       1.1 * 0.9 + -0.1 * 0.03 + 0.02 * 0.01,
