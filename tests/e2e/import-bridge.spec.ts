@@ -90,4 +90,43 @@ test('imports DNG transferred from opener via postMessage bridge', async ({ cont
     return { kind: d.kind, width: d.meta.geometry.active.w, height: d.meta.geometry.active.h };
   }, { timeout: 30_000 }).then((handle) => handle.jsonValue());
   expect(doc).toEqual({ kind: 'dng', width: 256, height: 192 });
+
+  await opener.evaluate(({ targetOrigin, base64 }) => {
+    const w = window as unknown as { __bridgePopup?: Window | null };
+    if (!w.__bridgePopup) throw new Error('popup reference missing');
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const buffer = bytes.buffer;
+    w.__bridgePopup.postMessage({
+      type: 'rawlab:import',
+      protocol: 'rawlab-import',
+      version: 1,
+      filename: 'bridge-test-2.dng',
+      mime: 'image/x-adobe-dng',
+      buffer,
+    }, targetOrigin, [buffer]);
+  }, { targetOrigin: origin, base64: dngBase64 });
+
+  await expect.poll(() => opener.evaluate(() => {
+    const w = window as unknown as { __rawlabBridgeMsgs: Array<{ type?: string; filename?: string }> };
+    return w.__rawlabBridgeMsgs.filter((m) => m.type === 'rawlab:imported').map((m) => m.filename);
+  }), { timeout: 30_000 }).toEqual(['bridge-test.dng', 'bridge-test-2.dng']);
+
+  const multi = await popup.waitForFunction(() => {
+    const w = window as unknown as {
+      __rawlab?: {
+        useStore: {
+          getState: () => {
+            activeId: string;
+            order: string[];
+            docs: Record<string, { fileName?: string }>;
+          };
+        };
+      };
+    };
+    const s = w.__rawlab?.useStore.getState();
+    if (!s || s.order.length !== 2 || !s.activeId) return null;
+    return { count: s.order.length, active: s.docs[s.activeId]?.fileName };
+  }, { timeout: 30_000 }).then((handle) => handle.jsonValue());
+  expect(multi).toEqual({ count: 2, active: 'bridge-test-2.dng' });
+  expect(context.pages()).toHaveLength(2);
 });

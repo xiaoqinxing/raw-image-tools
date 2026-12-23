@@ -93,6 +93,28 @@ describe('RAW Lab import bridge', () => {
     dispose();
   });
 
+  it('imports multiple DNGs sequentially into the same page', async () => {
+    const fake = makeFakeWindow();
+    const importDng = vi.fn().mockResolvedValue(null);
+    const dispose = installRawLabImportBridge({
+      win: fake.win as unknown as Window,
+      importDng,
+      setShowImport: vi.fn(),
+    });
+    for (const name of ['a.dng', 'b.dng']) {
+      fake.dispatch({ source: fake.opener, origin: 'https://console.example', data: {
+        type: 'rawlab:import', protocol: RAWLAB_IMPORT_PROTOCOL, version: 1,
+        buffer: new ArrayBuffer(8), filename: name,
+      } });
+      await vi.waitFor(() => expect(fake.posted.some((p) =>
+        p.payload.type === 'rawlab:imported' && p.payload.filename === name)).toBe(true));
+    }
+    expect(importDng).toHaveBeenCalledTimes(2);
+    expect((importDng.mock.calls[0][0] as File).name).toBe('a.dng');
+    expect((importDng.mock.calls[1][0] as File).name).toBe('b.dng');
+    dispose();
+  });
+
   it('reports decode errors back to the opener', async () => {
     const fake = makeFakeWindow();
     const importDng = vi.fn().mockResolvedValue('decode failed');
