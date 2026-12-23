@@ -97,3 +97,87 @@ test('imports a bare RAW and reports bad configuration', async ({ page }) => {
   await page.locator('.modal').getByRole('button', { name: '导入', exact: true }).click();
   await expect(page.locator('.modal').getByText(/文件长度不足/)).toBeVisible({ timeout: 20_000 });
 });
+
+test('CFA false color aligns with sampled GRBG pixels', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '导入图像' }).first().click();
+  await page.getByRole('button', { name: '裸 RAW 二进制' }).click();
+  const width = 256;
+  const height = 192;
+  const buffer = Buffer.alloc(width * height * 2);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const v = 1200 + (((x * 3 + y * 5) % 4) * 700);
+      buffer.writeUInt16LE(v, (y * width + x) * 2);
+    }
+  }
+  await page.setInputFiles('.modal input[type=file]', {
+    name: 'grbg-pattern.raw',
+    mimeType: 'application/octet-stream',
+    buffer,
+  });
+  await page.getByLabel('存储宽').fill(String(width));
+  await page.getByLabel('存储高').fill(String(height));
+  await page.getByLabel('CFA / 通道').selectOption('GRBG');
+  await page.locator('.modal').getByRole('button', { name: '导入', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.__rawlab.useStore.getState().order.length), { timeout: 60_000 }).toBe(1);
+
+  const info = await page.evaluate(() => {
+    const s = window.__rawlab.useStore.getState();
+    const doc = s.docs[s.activeId!];
+    s.setSelectedStage('levels');
+    const fit = Math.min(s.viewport.width / doc.meta.geometry.active.w, s.viewport.height / doc.meta.geometry.active.h) * 0.96;
+    const panX = doc.meta.geometry.active.w / 2;
+    const panY = doc.meta.geometry.active.h / 2;
+    s.setView(doc.id, { zoom: 16 / fit, panX, panY });
+    const before = doc.generation;
+    window.__rawlab.renderActive();
+    return {
+      id: doc.id as string,
+      before: before as number,
+      viewportWidth: s.viewport.width as number,
+      viewportHeight: s.viewport.height as number,
+      scale: 16,
+      panX,
+      panY,
+    };
+  });
+  await expect.poll(() => page.evaluate(({ id, before }) => {
+    const s = window.__rawlab.useStore.getState();
+    const d = s.docs[id];
+    return !!d && d.generation > before && d.stage === 'levels' && d.domain === 'raw-cfa';
+  }, { id: info.id, before: info.before }), { timeout: 60_000 }).toBe(true);
+
+  const canvas = page.locator('.canvas-host canvas').first();
+  const box = await canvas.boundingBox();
+  expect(box).toBeTruthy();
+  const png = PNG.sync.read(await canvas.screenshot());
+  const scaleX = png.width / box!.width;
+  const scaleY = png.height / box!.height;
+  const sampleCss = (cssX: number, cssY: number): [number, number, number] => {
+    const x = Math.max(0, Math.min(png.width - 1, Math.floor(cssX * scaleX)));
+    const y = Math.max(0, Math.min(png.height - 1, Math.floor(cssY * scaleY)));
+    const i = (y * png.width + x) * 4;
+    return [png.data[i], png.data[i + 1], png.data[i + 2]];
+  };
+  const classify = ([r, g, b]: [number, number, number]) => {
+    if (r > g * 1.4 && r > b * 1.4) return 'R';
+    if (g > r * 1.4 && g > b * 1.4) return 'G';
+    if (b > r * 1.4 && b > g * 1.4) return 'B';
+    return '?';
+  };
+  const cells: Array<{ x: number; y: number; channel: 'R' | 'G' | 'B' }> = [
+    { x: 128, y: 96, channel: 'G' },
+    { x: 129, y: 96, channel: 'R' },
+    { x: 128, y: 97, channel: 'B' },
+    { x: 129, y: 97, channel: 'G' },
+  ];
+  for (const cell of cells) {
+    const cssX = info.viewportWidth / 2 + (cell.x + 0.5 - info.panX) * info.scale;
+    const cssY = info.viewportHeight / 2 + (cell.y + 0.5 - info.panY) * info.scale;
+    const samples = [[0, 0], [-5, -5], [5, -5], [-5, 5], [5, 5]]
+      .map(([dx, dy]) => sampleCss(cssX + dx, cssY + dy));
+    for (const sample of samples) expect(classify(sample)).toBe(cell.channel);
+    for (const sample of samples) expect(sample).toEqual(samples[0]);
+  }
+});

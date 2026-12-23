@@ -182,9 +182,9 @@ npm run dev          # http://127.0.0.1:5173
 
 ```bash
 npm run typecheck
-npm test             # Vitest：154 个单元/数值测试
+npm test             # Vitest：177 个单元/数值测试
 npx playwright install chromium
-npm run test:e2e     # Playwright：24 个 E2E
+npm run test:e2e     # Playwright：27 个 E2E
 npm run build
 ```
 

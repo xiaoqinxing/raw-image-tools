@@ -496,7 +496,7 @@ vec3 displayRgb(vec3 v, int dom) {
   return clamp(v, 0.0, 1.0);
 }
 void main() {
-  float screenY = uCanvasSize.y - 1.0 - gl_FragCoord.y;
+  float screenY = uCanvasSize.y - gl_FragCoord.y;
   vec2 screen = vec2(gl_FragCoord.x, screenY);
   vec2 img = uPan + (screen - uCanvasSize * 0.5) / max(1e-6, uScale);
   if (img.x < 0.0 || img.y < 0.0 || img.x >= float(uImageSize.x) || img.y >= float(uImageSize.y)) {
@@ -504,8 +504,8 @@ void main() {
     outColor = vec4(uBackground * (0.75 + 0.25 * checker), 1.0);
     return;
   }
-  vec2 uv = (img + 0.5) / vec2(uImageSize);
-  ivec2 tp = clamp(ivec2(uv * vec2(uTexSize)), ivec2(0), uTexSize - 1);
+  vec2 uv = img / vec2(uImageSize);
+  ivec2 tp = clamp(ivec2(floor(uv * vec2(uTexSize))), ivec2(0), uTexSize - 1);
   vec4 a = uInterp == 0 ? texelFetch(uA, tp, 0) : texture(uA, uv);
   vec4 b = uInterp == 0 ? texelFetch(uB, tp, 0) : texture(uB, uv);
   bool useB = (uMode == 1 && screen.x >= uSplit * uCanvasSize.x)
@@ -521,7 +521,10 @@ void main() {
   } else if (dom == 0) {
     float v = clamp(s.r, 0.0, 1.0);
     if (uFalseColor == 1) {
-      int c = uCfaSites[(int(img.y) & 1) * 2 + (int(img.x) & 1)];
+      // Index the CFA site from the sampled texel, not the full-resolution
+      // image coordinate: preview/full textures may be downscaled by an even
+      // factor while preserving the 2x2 CFA phase.
+      int c = uCfaSites[(tp.y & 1) * 2 + (tp.x & 1)];
       col = (uMono == 1 ? vec3(0.92, 0.88, 0.72) : cfaColor(c)) * pow(v, 1.0 / 2.2);
     } else {
       col = vec3(pow(v, 1.0 / 2.2));

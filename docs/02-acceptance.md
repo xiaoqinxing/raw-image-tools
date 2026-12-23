@@ -1,6 +1,6 @@
 # 实现与验收记录
 
-日期：2026-11-07（初始基线）；2026-11-17 增补色调曲线与 Y 单色输入验收；2026-12-19 增补黑电平补偿数字增益验收
+日期：2026-11-07（初始基线）；2026-11-17 增补色调曲线与 Y 单色输入验收；2026-12-19 增补黑电平补偿数字增益验收；2026-12-23 增补 CFA 伪彩采样对齐修复验收
 版本：0.1.0（当前版本由构建自动生成）
 环境：Linux，Node 22.22.3，无头 Chromium（headless shell 1248），
 `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`，
@@ -14,12 +14,13 @@ viewport 1440×900 / 1024×768 / 390×844 / 844×390，`deviceScaleFactor=1`。
 
 | 套件 | 数量 | 结果 |
 |------|------|------|
-| Vitest 单元/数值 | 174 | 全部通过（含 camera-console RAW Lab 握手桥 4 项） |
+| Vitest 单元/数值 | 177 | 全部通过（含 camera-console RAW Lab 握手桥 4 项） |
 | Playwright E2E：DNG 导入 / 阶段 / 16-bit 导出 / 工程保存 | 1 | 通过 |
 | Playwright E2E：camera-console RAW Lab 桥接自动导入（同一标签页连续追加） | 1 | 通过 |
 | Playwright E2E：裸 RAW 导入 + 错误配置 | 1 | 通过 |
 | Playwright E2E：裸 RAW 黑白电平随位宽默认 | 1 | 通过 |
 | Playwright E2E：裸 RAW Y 单色导入 | 1 | 通过 |
+| Playwright E2E：裸 RAW GRBG CFA 伪彩采样对齐 | 1 | 通过 |
 | Playwright E2E：ColorChecker 四角 + CCM 拟合 | 1 | 通过 |
 | Playwright E2E：ColorChecker 取样框 + 权重 + a*b* 图 | 1 | 通过 |
 | Playwright E2E：差异指标 | 1 | 通过 |
@@ -38,7 +39,7 @@ viewport 1440×900 / 1024×768 / 390×844 / 844×390，`deviceScaleFactor=1`。
 | Playwright E2E：数字增益阶段 + CSC YUV 调整/色域标准 | 2 | 通过 |
 | Playwright E2E：ROI 默认全图 + 框选限制 | 1 | 通过 |
 | Playwright E2E：色调曲线编辑 / 单通道 / 重置 / Gamma 门控 | 1 | 通过 |
-| **E2E 合计** | **26** | **全部通过** |
+| **E2E 合计** | **27** | **全部通过** |
 
 覆盖的数值测试：
 
@@ -47,6 +48,7 @@ viewport 1440×900 / 1024×768 / 390×844 / 844×390，`deviceScaleFactor=1`。
 - 裸 RAW：u16 LE/BE、左/右对齐、packed 10/12/14-bit LSB/MSB、MIPI RAW10/12/14、header/stride/active crop/CFA 相位、截断与非法电平。
 - Y 单色：CFA 布局归一为单通道、LibRaw cdesc/filters 与 DNG 统一 CFAPattern 识别、去马赛克默认 BYP 且亮度直接展开为 RGB、raw-cfa 直方图与 SNR 只输出 Y。
 - 黑白电平默认：按位宽生成 1/16 满量程黑电平与 $2^{bits}-1$ 白电平（10-bit 64/1023，12-bit 256/4095）。
+- 预览缩放：`previewFactor`/`resourceFactor` 边界与偶数因子；factor 2 保持 GRBG 2×2 相位并按同通道取样，factor 4 只平均同通道站点。
 - 黑电平补偿：数值测试验证 W/(W−B) 数字增益使满幅样本回到 1；v2→v3 迁移把旧数字增益有效值与补偿系数组合（含 bypass 与自定义增益），旧参数输出不变。
 - 高光过曝发粉：CCM 前将相机 RGB 上钳到 1；数值测试验证 WB 放大后的饱和样本 `[1.42, 1, 2.54]` 未经钳制会让绿色塌到 <0.5（发粉），钳制后经行和为 1 的相机矩阵回到中性白 `[1, 1, 1]`。
 - 分析 ROI 裁剪：预览坐标映射、raw-cfa 偶数像素对齐、无 ROI 时全图透传。
@@ -125,7 +127,7 @@ AHD Quality：
 | 直方图坐标 | 通过 | 横轴固定 0–1 亮度值，纵轴像素数量自适应；显示 ROI 内 R/G/B 均值与比例 |
 | ColorChecker 入口 | 通过 | 四角框选与拟合均在 ColorChecker 分析面板内，画布工具栏不再重复入口 |
 | 统一分析 ROI | 通过 | 直方图/波形默认全图；SNR/MTF/噪声/差异必须先框选；框选按钮可反复开关；raw-cfa 裁剪保持 Bayer 相位 |
-| CFA 伪彩默认开启 | 通过 | 仅影响 raw-cfa 阶段显示 |
+| CFA 伪彩默认开启 | 通过 | 仅影响 raw-cfa 阶段显示；按采样 texel 的 CFA 相位着色，显示坐标与纹理采样对齐 |
 | Gamma bypass 线性显示 / 上游 bypass 的 SKIP 标记 | 通过 | 工具栏 LINEAR 标记；CSC 与 USM 依赖 Gamma |
 | 像素读数位置 | 通过 | 左侧栏底部 + 状态栏，不覆盖画布 |
 | 分析运行不阻塞画布 | 通过 | 无全屏遮罩、不重发预览、不覆盖当前显示阶段 |
