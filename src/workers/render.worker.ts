@@ -20,6 +20,7 @@ import type { RenderWorkerEvent, RenderWorkerRequest, ViewStateMessage } from '.
 
 let renderer: Renderer | null = null;
 let raw: RawImage | null = null;
+let fusionRaw: RawImage | null = null;
 let flat: import('../core/types').FlatField | null = null;
 let lastView: ViewStateMessage = {
   canvasWidth: 1,
@@ -77,13 +78,30 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest>) => {
     if (!renderer) throw new Error('Render Worker 尚未初始化');
     if (msg.type === 'loadRaw') {
       raw = msg.raw;
+      fusionRaw = null;
       flat = msg.flat ?? null;
       renderer.setRaw(raw, flat);
       return;
     }
+    if (msg.type === 'attachFusion') {
+      if (!raw) throw new Error('没有已加载的 RAW，无法建立多帧曝光组');
+      const longRaw = msg.companionRole === 'long' ? msg.companion : raw;
+      const shortRaw = msg.companionRole === 'long' ? raw : msg.companion;
+      if (!longRaw || !shortRaw) throw new Error('多帧曝光组缺少 long/short 帧');
+      const nextFlat = msg.flat !== undefined ? msg.flat : flat;
+      renderer.setFusionFrames(longRaw, shortRaw, nextFlat);
+      raw = longRaw;
+      fusionRaw = shortRaw;
+      flat = nextFlat;
+      post({ type: 'fusionAttached', requestId: msg.requestId });
+      return;
+    }
     if (msg.type === 'setFlat') {
       flat = msg.flat;
-      if (raw) renderer.setRaw(raw, flat);
+      if (raw) {
+        if (fusionRaw) renderer.setFusionFrames(raw, fusionRaw, flat);
+        else renderer.setRaw(raw, flat);
+      }
       return;
     }
     if (msg.type === 'renderPreview') {
@@ -383,6 +401,7 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest>) => {
       renderer.dispose();
       renderer = null;
       raw = null;
+      fusionRaw = null;
       return;
     }
   } catch (e) {

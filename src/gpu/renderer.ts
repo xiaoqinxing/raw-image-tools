@@ -24,6 +24,7 @@ import {
   DISPLAY_FRAG,
   FLAT_FRAG,
   FULLSCREEN_VERT,
+  FUSION_FRAG,
   GAMMA_FRAG,
   GAUSSIAN_FRAG,
   LEVELS_FRAG,
@@ -147,13 +148,18 @@ export class Renderer {
   private programs = new Map<string, WebGLProgram>();
   private vao: WebGLVertexArrayObject;
   private raw: RawImage | null = null;
+  private fusionShort: RawImage | null = null;
   private flat: FlatField | null = null;
   private previewRaw: RawImage | null = null;
   private fullRaw: RawImage | null = null;
+  private previewShortRaw: RawImage | null = null;
+  private fullShortRaw: RawImage | null = null;
   private previewFlat: FlatField | null = null;
   private fullFlat: FlatField | null = null;
   private rawPreviewTex: WebGLTexture | null = null;
   private rawFullTex: WebGLTexture | null = null;
+  private shortPreviewTex: WebGLTexture | null = null;
+  private shortFullTex: WebGLTexture | null = null;
   private flatPreviewTex: WebGLTexture | null = null;
   private flatFullTex: WebGLTexture | null = null;
   private toneCurveTex: WebGLTexture | null = null;
@@ -209,21 +215,63 @@ export class Renderer {
   }
 
   setRaw(raw: RawImage, flat: FlatField | null): void {
-    this.raw = raw;
-    this.flat = flat;
-    this.previewFactor = previewFactor(raw.geometry.active.w, raw.geometry.active.h, 2048);
+    this.installFrames(raw, null, flat);
+  }
+
+  setFusionFrames(longRaw: RawImage, shortRaw: RawImage, flat: FlatField | null): void {
+    this.installFrames(longRaw, shortRaw, flat);
+  }
+
+  private installFrames(raw: RawImage, shortRaw: RawImage | null, flat: FlatField | null): void {
+    const nextPreviewFactor = previewFactor(raw.geometry.active.w, raw.geometry.active.h, 2048);
     const pixels = raw.geometry.active.w * raw.geometry.active.h;
     const maxFullPixels = pixels > 48_000_000 ? 12_000_000 : 32_000_000;
-    this.fullFactor = resourceFactor(raw.geometry.active.w, raw.geometry.active.h, maxFullPixels, this.maxTextureSize);
-    this.previewRaw = raw.geometry.active.w === 0 ? raw : scaleRaw(raw, this.previewFactor);
-    this.fullRaw = scaleRaw(raw, this.fullFactor);
-    this.previewFlat = flat ? this.scaleFlat(flat, this.previewFactor) : null;
-    this.fullFlat = flat ? this.scaleFlat(flat, this.fullFactor) : null;
+    const nextFullFactor = resourceFactor(raw.geometry.active.w, raw.geometry.active.h, maxFullPixels, this.maxTextureSize);
+    const previewRaw = raw.geometry.active.w === 0 ? raw : scaleRaw(raw, nextPreviewFactor);
+    const fullRaw = scaleRaw(raw, nextFullFactor);
+    const previewShortRaw = shortRaw ? scaleRaw(shortRaw, nextPreviewFactor) : null;
+    const fullShortRaw = shortRaw ? scaleRaw(shortRaw, nextFullFactor) : null;
+    const previewFlat = flat ? this.scaleFlat(flat, nextPreviewFactor) : null;
+    const fullFlat = flat ? this.scaleFlat(flat, nextFullFactor) : null;
+    // Upload the new set before touching the active state so a failed upload
+    // leaves the previous frame pair usable.
+    let rawPreviewTex: WebGLTexture | null = null;
+    let rawFullTex: WebGLTexture | null = null;
+    let shortPreviewTex: WebGLTexture | null = null;
+    let shortFullTex: WebGLTexture | null = null;
+    let flatPreviewTex: WebGLTexture | null = null;
+    let flatFullTex: WebGLTexture | null = null;
+    try {
+      rawPreviewTex = this.uploadRaw(previewRaw);
+      rawFullTex = this.uploadRaw(fullRaw);
+      shortPreviewTex = previewShortRaw ? this.uploadRaw(previewShortRaw) : null;
+      shortFullTex = fullShortRaw ? this.uploadRaw(fullShortRaw) : null;
+      flatPreviewTex = previewFlat ? this.uploadRaw(previewFlat.raw) : null;
+      flatFullTex = fullFlat ? this.uploadRaw(fullFlat.raw) : null;
+    } catch (e) {
+      for (const tex of [rawPreviewTex, rawFullTex, shortPreviewTex, shortFullTex, flatPreviewTex, flatFullTex]) {
+        if (tex) this.gl.deleteTexture(tex);
+      }
+      throw e;
+    }
     this.disposeTextures();
-    this.rawPreviewTex = this.uploadRaw(this.previewRaw);
-    this.rawFullTex = this.uploadRaw(this.fullRaw);
-    this.flatPreviewTex = this.previewFlat ? this.uploadRaw(this.previewFlat.raw) : null;
-    this.flatFullTex = this.fullFlat ? this.uploadRaw(this.fullFlat.raw) : null;
+    this.raw = raw;
+    this.fusionShort = shortRaw;
+    this.flat = flat;
+    this.previewFactor = nextPreviewFactor;
+    this.fullFactor = nextFullFactor;
+    this.previewRaw = previewRaw;
+    this.fullRaw = fullRaw;
+    this.previewShortRaw = previewShortRaw;
+    this.fullShortRaw = fullShortRaw;
+    this.previewFlat = previewFlat;
+    this.fullFlat = fullFlat;
+    this.rawPreviewTex = rawPreviewTex;
+    this.rawFullTex = rawFullTex;
+    this.shortPreviewTex = shortPreviewTex;
+    this.shortFullTex = shortFullTex;
+    this.flatPreviewTex = flatPreviewTex;
+    this.flatFullTex = flatFullTex;
     this.previewCache = newCache();
     this.previewBCache = newCache();
     this.fullCache = newCache();
@@ -344,11 +392,15 @@ export class Renderer {
     const gl = this.gl;
     if (this.rawPreviewTex) gl.deleteTexture(this.rawPreviewTex);
     if (this.rawFullTex) gl.deleteTexture(this.rawFullTex);
+    if (this.shortPreviewTex) gl.deleteTexture(this.shortPreviewTex);
+    if (this.shortFullTex) gl.deleteTexture(this.shortFullTex);
     if (this.flatPreviewTex) gl.deleteTexture(this.flatPreviewTex);
     if (this.flatFullTex) gl.deleteTexture(this.flatFullTex);
     if (this.toneCurveTex) gl.deleteTexture(this.toneCurveTex);
     this.rawPreviewTex = null;
     this.rawFullTex = null;
+    this.shortPreviewTex = null;
+    this.shortFullTex = null;
     this.flatPreviewTex = null;
     this.flatFullTex = null;
     this.toneCurveTex = null;
@@ -489,15 +541,18 @@ export class Renderer {
     return out;
   }
 
-  private runQualityDemosaic(preview: boolean, params: PipelineParams, display = true): void {    if (!this.raw) throw new Error('没有 RAW');
+  private runQualityDemosaic(preview: boolean, params: PipelineParams, display = true): void {
+    if (!this.raw) throw new Error('没有 RAW');
     const raw = preview ? this.previewRaw : this.fullRaw;
     const tex = preview ? this.rawPreviewTex : this.rawFullTex;
+    const shortRaw = preview ? this.previewShortRaw : this.fullShortRaw;
+    const shortTex = preview ? this.shortPreviewTex : this.shortFullTex;
     if (!raw || !tex) throw new Error('RAW 纹理未初始化');
     const cache = preview ? this.previewCache : this.fullCache;
     const wantKey = this.stageKey(params, 'demosaic', raw.geometry.active.w, raw.geometry.active.h, preview);
     if (cache.stages.demosaic && cache.keys.demosaic === wantKey) return;
     // Render through digital gain (or WB when bypassed) before the CPU demosaic.
-    const wb = this.renderChain(params, 'digitalGain', raw, tex, preview ? this.previewFlat : this.fullFlat, preview ? this.flatPreviewTex : this.flatFullTex, cache, preview);
+    const wb = this.renderChain(params, 'digitalGain', raw, tex, shortRaw, shortTex, preview ? this.previewFlat : this.fullFlat, preview ? this.flatPreviewTex : this.flatFullTex, cache, preview);
     if (display) {
       if (preview) this.lastPreview = wb.result; else this.lastFull = wb.result;
     }
@@ -540,6 +595,7 @@ export class Renderer {
     for (let i = 0; i <= idx; i++) upstream[STAGE_ORDER[i]] = params[STAGE_ORDER[i]];
     return hashString(stableStringify({
       raw: this.raw?.id,
+      fusion: this.fusionShort ? { id: this.fusionShort.id, ...params.fusion } : null,
       flat: this.flat?.id,
       preview,
       width,
@@ -550,11 +606,17 @@ export class Renderer {
     }));
   }
 
+  private fusionActive(params: PipelineParams): boolean {
+    return !!this.fusionShort && params.fusion.mode === 'fused';
+  }
+
   private renderChain(
     params: PipelineParams,
     target: StageId,
     raw: RawImage,
     rawTex: WebGLTexture,
+    shortRaw: RawImage | null,
+    shortTex: WebGLTexture | null,
     flat: FlatField | null,
     flatTex: WebGLTexture | null,
     cache: StageCache,
@@ -601,7 +663,7 @@ export class Renderer {
         }
         this.clearDownstream(cache, i + 1);
         const started = performance.now();
-        const out = this.renderStage(params, stage, prev, raw, rawTex, flat, flatTex, width, height, cache);
+        const out = this.renderStage(params, stage, prev, raw, rawTex, shortRaw, shortTex, flat, flatTex, width, height, cache);
         timings[stage] = performance.now() - started;
         cache.stages[stage] = out;
         cache.keys[stage] = key;
@@ -633,6 +695,8 @@ export class Renderer {
     input: RenderTexture | null,
     raw: RawImage,
     rawTex: WebGLTexture,
+    shortRaw: RawImage | null,
+    shortTex: WebGLTexture | null,
     flat: FlatField | null,
     flatTex: WebGLTexture | null,
     width: number,
@@ -640,10 +704,34 @@ export class Renderer {
     cache: StageCache,
   ): RenderTexture {
     const gl = this.gl;
-    const size = [width, height] as const;
-    const outKind = stage === 'levels' || stage === 'flat' || stage === 'wb' || stage === 'digitalGain' ? 'r16f' : 'rgba16f';
+    const fusion = this.fusionActive(params);
+    const outKind = stage === 'levels' && fusion
+      ? 'rgba16f'
+      : stage === 'levels' || stage === 'flat' || stage === 'wb' || stage === 'digitalGain'
+        ? 'r16f'
+        : 'rgba16f';
     const out = this.createTexture(width, height, outKind);
     if (stage === 'levels') {
+      if (fusion && shortRaw && shortTex) {
+        const p = this.use('fusion', FUSION_FRAG);
+        this.target(out);
+        this.bindTex(p, 'uLongRaw', rawTex, 0);
+        this.bindTex(p, 'uShortRaw', shortTex, 1);
+        gl.uniform2i(this.u(p, 'uSize'), width, height);
+        gl.uniform2i(this.u(p, 'uLongOrigin'), raw.geometry.active.x, raw.geometry.active.y);
+        gl.uniform2i(this.u(p, 'uShortOrigin'), shortRaw.geometry.active.x, shortRaw.geometry.active.y);
+        gl.uniform4iv(this.u(p, 'uSites'), raw.cfa.siteChannels);
+        const black = params.levels.bypass ? [0, 0, 0, 0] : params.levels.black;
+        const white = params.levels.bypass ? defaultLevelsForBitDepth(raw.geometry.bitDepth).white : params.levels.white;
+        gl.uniform4fv(this.u(p, 'uBlack'), black);
+        gl.uniform4fv(this.u(p, 'uWhite'), white);
+        gl.uniform1i(this.u(p, 'uClampNegative'), params.levels.clampNegative && !params.levels.bypass ? 1 : 0);
+        gl.uniform1f(this.u(p, 'uRatio'), params.fusion.ratio);
+        gl.uniform1f(this.u(p, 'uClipThreshold'), params.fusion.clipThreshold);
+        gl.uniform1f(this.u(p, 'uTransitionWidth'), params.fusion.transitionWidth);
+        this.draw();
+        return out;
+      }
       const p = this.use('levels', LEVELS_FRAG);
       this.target(out);
       this.bindTex(p, 'uRaw', rawTex, 0);
@@ -729,7 +817,10 @@ export class Renderer {
       const p = this.use('matrix', MATRIX_FRAG);
       this.target(out);
       this.bindTex(p, 'uIn', input.texture, 0);
+      const mask = fusion ? cache.stages.levels ?? null : null;
+      if (mask) this.bindTex(p, 'uClipMask', mask.texture, 1);
       gl.uniform2i(this.u(p, 'uSize'), width, height);
+      gl.uniform1i(this.u(p, 'uUseClipMask'), mask ? 1 : 0);
       gl.uniformMatrix3fv(this.u(p, 'uMatrix'), true, effectiveCcm(params));
       this.draw();
       return out;
@@ -755,6 +846,9 @@ export class Renderer {
       this.bindTex(p, 'uIn', input.texture, 0);
       gl.uniform2i(this.u(p, 'uSize'), width, height);
       gl.uniform1i(this.u(p, 'uMode'), params.gamma.mode === 'srgb' ? 0 : params.gamma.mode === 'gamma22' ? 1 : 2);
+      gl.uniform1i(this.u(p, 'uToneActive'), fusion ? 1 : 0);
+      gl.uniform1f(this.u(p, 'uToneEv'), params.fusion.exposureEv);
+      gl.uniform1f(this.u(p, 'uToneRolloff'), params.fusion.highlightRolloff);
       this.draw();
       return out;
     }
@@ -912,7 +1006,7 @@ export class Renderer {
       this.runQualityDemosaic(true, params, display);
       qualityMs = performance.now() - t0;
     }
-    const r = this.renderChain(params, target, this.previewRaw, this.rawPreviewTex, this.previewFlat, this.flatPreviewTex, this.previewCache, true);
+    const r = this.renderChain(params, target, this.previewRaw, this.rawPreviewTex, this.previewShortRaw, this.shortPreviewTex, this.previewFlat, this.flatPreviewTex, this.previewCache, true);
     if (qualityMs > 0) {
       r.timings.stages.demosaic = (r.timings.stages.demosaic ?? 0) + qualityMs;
       r.timings.totalMs += qualityMs;
@@ -923,7 +1017,7 @@ export class Renderer {
 
   renderPreviewB(params: PipelineParams, target: StageId): { result: StageResult; timings: RenderTimings } {
     if (!this.raw || !this.previewRaw || !this.rawPreviewTex) throw new Error('没有 RAW');
-    const r = this.renderChain(params, target, this.previewRaw, this.rawPreviewTex, this.previewFlat, this.flatPreviewTex, this.previewBCache, true);
+    const r = this.renderChain(params, target, this.previewRaw, this.rawPreviewTex, this.previewShortRaw, this.shortPreviewTex, this.previewFlat, this.flatPreviewTex, this.previewBCache, true);
     this.lastPreviewB = r.result;
     return r;
   }
@@ -939,7 +1033,7 @@ export class Renderer {
       this.runQualityDemosaic(false, params);
       qualityMs = performance.now() - t0;
     }
-    const r = this.renderChain(params, target, this.fullRaw, this.rawFullTex, this.fullFlat, this.fullFlat ? this.flatFullTex : null, this.fullCache, false);
+    const r = this.renderChain(params, target, this.fullRaw, this.rawFullTex, this.fullShortRaw, this.shortFullTex, this.fullFlat, this.fullFlat ? this.flatFullTex : null, this.fullCache, false);
     if (qualityMs > 0) {
       r.timings.stages.demosaic = (r.timings.stages.demosaic ?? 0) + qualityMs;
       r.timings.totalMs += qualityMs;
@@ -1152,6 +1246,8 @@ export class Renderer {
     }
     if (this.rawPreviewTex) n += (this.previewRaw?.data.byteLength ?? 0);
     if (this.rawFullTex) n += (this.fullRaw?.data.byteLength ?? 0);
+    if (this.shortPreviewTex) n += (this.previewShortRaw?.data.byteLength ?? 0);
+    if (this.shortFullTex) n += (this.fullShortRaw?.data.byteLength ?? 0);
     return n;
   }
 }

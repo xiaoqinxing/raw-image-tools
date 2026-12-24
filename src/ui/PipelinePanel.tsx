@@ -1,6 +1,6 @@
 import React from 'react';
 import { useActiveDoc, useStore } from '../state/store';
-import { STAGE_LABELS, STAGE_ORDER, effectiveCscTransform, stageIsActive } from '../core/pipeline/params';
+import { STAGE_LABELS, STAGE_ORDER, effectiveCscTransform, stageIsActive, FUSION_LIMITS } from '../core/pipeline/params';
 import { deriveCscFromDng } from '../core/color/matrices';
 import { CSC_STANDARD_LABELS, CSC_STANDARDS } from '../core/color/yuv';
 import { blackLevelCompensationGain } from '../core/raw/levels';
@@ -11,6 +11,111 @@ import type { Mat3, Point, StageId, ToneCurveChannel, Vec4 } from '../core/types
 import { IDENTITY3, matrixToString } from '../core/color/matrices';
 import { createIdentityToneCurvePoints } from '../core/color/tone-curve';
 import { effectivePattern } from '../core/raw/cfa';
+
+function FusionSection() {
+  const doc = useActiveDoc();
+  if (!doc?.fusion) return null;
+  const f = doc.fusion;
+  const p = doc.params.fusion;
+  const gammaBypassed = doc.params.gamma.bypass;
+  const set = (patch: Partial<typeof p>) => updateStageAndRender('fusion', patch);
+  return (
+    <Section title="多帧曝光融合（RAW CFA）" defaultOpen>
+      <div className="space-y-2" data-testid="fusion-panel">
+        <div className="flex items-center justify-between">
+          <span className="field-label">视图</span>
+          <Segmented
+            value={p.mode}
+            onChange={(v) => set({ mode: v })}
+            options={[{ value: 'fused', label: '融合结果' }, { value: 'long', label: '长帧原始' }]}
+          />
+        </div>
+        <div className="rounded border border-ink-700 bg-ink-850 p-2 text-[10px] leading-4 text-ink-400">
+          <div className="mono truncate text-ink-300">long · {f.long.fileName}</div>
+          <div className="mono text-ink-500">{f.long.exposureTimeUs} μs</div>
+          <div className="mono mt-1 truncate text-ink-300">short · {f.short.fileName}</div>
+          <div className="mono text-ink-500">{f.short.exposureTimeUs} μs</div>
+          <div className="mono mt-1 text-[#8fd4ff]">曝光比（长/短） {f.ratio.toFixed(3)}×</div>
+          <div className="mono truncate text-ink-500" title={f.sequenceId}>序列 {f.sequenceId}</div>
+        </div>
+        {p.mode === 'long' ? (
+          <div className="rounded border border-[#5c4a24] bg-[#332713] p-2 text-[11px] leading-4 text-[#ffca7a]">
+            正在查看原始长帧基线；切回“融合结果”比较高光恢复效果。
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <NumberField
+                label="曝光比（长/短）"
+                value={p.ratio}
+                min={FUSION_LIMITS.ratio.min}
+                max={FUSION_LIMITS.ratio.max}
+                step={0.01}
+                suffix="×"
+                onChange={(v) => set({
+                  ratio: Number.isFinite(v)
+                    ? Math.max(FUSION_LIMITS.ratio.min, Math.min(FUSION_LIMITS.ratio.max, v))
+                    : FUSION_LIMITS.ratio.min,
+                })}
+              />
+              <div className="flex flex-col justify-end">
+                <Button className="btn-xs" onClick={() => set({ ratio: f.ratio })}>恢复自动比例</Button>
+              </div>
+            </div>
+            <SliderField
+              label="融合阈值"
+              value={p.clipThreshold}
+              min={FUSION_LIMITS.clipThreshold.min}
+              max={FUSION_LIMITS.clipThreshold.max}
+              step={0.005}
+              format={(v) => v.toFixed(3)}
+              onChange={(v) => set({ clipThreshold: v })}
+            />
+            <SliderField
+              label="过渡宽度"
+              value={p.transitionWidth}
+              min={FUSION_LIMITS.transitionWidth.min}
+              max={FUSION_LIMITS.transitionWidth.max}
+              step={0.005}
+              format={(v) => v.toFixed(3)}
+              onChange={(v) => set({ transitionWidth: v })}
+            />
+            {gammaBypassed ? (
+              <div className="rounded border border-[#5c4a24] bg-[#332713] p-2 text-[11px] leading-4 text-[#ffca7a]">
+                Gamma 已旁路；曝光补偿与高光压缩在 Gamma 阶段执行，当前不生效。
+              </div>
+            ) : null}
+            <SliderField
+              label="曝光补偿"
+              value={p.exposureEv}
+              min={FUSION_LIMITS.exposureEv.min}
+              max={FUSION_LIMITS.exposureEv.max}
+              step={0.1}
+              unit="EV"
+              disabled={gammaBypassed}
+              format={(v) => (v >= 0 ? `+${v.toFixed(1)}` : v.toFixed(1))}
+              onChange={(v) => set({ exposureEv: v })}
+            />
+            <SliderField
+              label="高光压缩"
+              value={p.highlightRolloff}
+              min={FUSION_LIMITS.highlightRolloff.min}
+              max={FUSION_LIMITS.highlightRolloff.max}
+              step={0.05}
+              unit="%"
+              disabled={gammaBypassed}
+              format={(v) => `${Math.round(v * 100)}`}
+              onChange={(v) => set({ highlightRolloff: v })}
+            />
+            <div className="text-[11px] leading-4 text-ink-500">
+              RAW CFA 域融合：先按各自黑/白电平归一化，把短帧乘以曝光比到长帧域；长帧未饱和时优先长帧，接近阈值时平滑过渡到短帧恢复高光；两帧都饱和的像素仅保留饱和掩码。高光压缩在 CCM 后、Gamma 前执行。
+            </div>
+          </>
+        )}
+      </div>
+    </Section>
+  );
+}
 
 function StageRow({ stage, index }: { stage: StageId; index: number }) {
   const doc = useActiveDoc();
@@ -402,6 +507,12 @@ export function PipelinePanel({ onClose }: { onClose?: () => void }) {
             <div className="min-w-0">
               <div className="truncate text-[12px] text-ink-100">{doc.fileName}</div>
               <div className="mono text-[11px] text-ink-500">{img.geometry.active.w}×{img.geometry.active.h} · {effectivePattern(img.cfa)} · {img.geometry.bitDepth}bit</div>
+              {doc.fusion ? (
+                <div className="mono mt-0.5 flex items-center gap-1 text-[10px] text-[#8fd4ff]">
+                  <span className="badge badge-ok h-[15px] px-1 text-[9px]">WDR 融合</span>
+                  <span>{doc.fusion.ratio.toFixed(2)}×</span>
+                </div>
+              ) : null}
             </div>
             <span className={`badge ${doc.kind === 'dng' ? 'badge-ok' : ''}`}>{doc.kind.toUpperCase()}</span>
           </div>
@@ -420,6 +531,7 @@ export function PipelinePanel({ onClose }: { onClose?: () => void }) {
             </div>
           </div>
         </div>
+        <FusionSection />
         <Section title="RAW 诊断" defaultOpen={false}>
           <div className="space-y-1">
             <div className="kv"><span>字节差</span><span className="mono">{img.diagnostics.bytesDelta}</span></div>

@@ -8,9 +8,17 @@ import type { RawImage } from '../../src/core/types';
 describe('pipeline params', () => {
   it('creates sane defaults without RAW metadata', () => {
     const p = createDefaultParams();
-    expect(p.schemaVersion).toBe(3);
+    expect(p.schemaVersion).toBe(4);
     expect(p.levels.black).toEqual([0, 0, 0, 0]);
     expect(p.levels.white).toEqual([65535, 65535, 65535, 65535]);
+    expect(p.fusion).toEqual({
+      mode: 'fused',
+      ratio: 1,
+      clipThreshold: 0.95,
+      transitionWidth: 0.04,
+      exposureEv: 0,
+      highlightRolloff: 1,
+    });
     expect(p.wb.multipliers).toEqual([1, 1, 1, 1]);
     expect(p.digitalGain.bypass).toBe(false);
     expect(p.digitalGain.global).toBe(1);
@@ -132,6 +140,31 @@ describe('pipeline params', () => {
     expect(merged.flat.flatId).toBe('flat-current');
     expect(merged.output.crop).toEqual({ x: 1, y: 2, w: 3, h: 4 });
     expect(merged.wb.multipliers).toEqual([1.2, 1, 1, 0.8]);
+    expect(merged.fusion.ratio).toBe(1);
+  });
+
+  it('sanitizes fusion parameters and keeps per-document ratio/mode when applying a preset', () => {
+    const migrated = migrateParams({
+      ...createDefaultParams(),
+      schemaVersion: 3,
+      fusion: { mode: 'long', ratio: 0, clipThreshold: 9, transitionWidth: -1, exposureEv: 99, highlightRolloff: 2 },
+    });
+    expect(migrated.fusion).toEqual({
+      mode: 'long',
+      ratio: 1,
+      clipThreshold: 1,
+      transitionWidth: 0,
+      exposureEv: 8,
+      highlightRolloff: 1,
+    });
+    const preset = toPresetParams({ ...createDefaultParams(), fusion: { ...createDefaultParams().fusion, clipThreshold: 0.9 } });
+    const current = createDefaultParams();
+    current.fusion.ratio = 8;
+    current.fusion.mode = 'long';
+    const merged = fromPresetParams(preset, current);
+    expect(merged.fusion.ratio).toBe(8);
+    expect(merged.fusion.mode).toBe('long');
+    expect(merged.fusion.clipThreshold).toBe(0.9);
   });
 
   it('hashes params deterministically and effectively returns identity matrices', () => {
@@ -150,7 +183,7 @@ describe('pipeline params', () => {
     const old = createDefaultParams();
     delete (old as Partial<typeof old>).toneCurve;
     const migrated = migrateParams(old);
-    expect(migrated.schemaVersion).toBe(3);
+    expect(migrated.schemaVersion).toBe(4);
     expect(migrated.toneCurve.bypass).toBe(true);
     expect(migrated.toneCurve.points).toEqual(createIdentityToneCurvePoints());
 
@@ -178,7 +211,7 @@ describe('pipeline params', () => {
       digitalGain: { bypass: true, global: 1 },
     };
     const migrated = migrateParams(old);
-    expect(migrated.schemaVersion).toBe(3);
+    expect(migrated.schemaVersion).toBe(4);
     expect(migrated.digitalGain.bypass).toBe(false);
     expect(migrated.digitalGain.global).toBeCloseTo(4095 / 3839, 12);
 
@@ -199,7 +232,7 @@ describe('pipeline params', () => {
       csc: { bypass: false, source: 'dng', matrix: [1.1, -0.1, 0.02, -0.05, 1.08, -0.03, 0.02, -0.06, 1.04], adaptation: 'bradford' },
     };
     const migrated = migrateParams(old);
-    expect(migrated.schemaVersion).toBe(3);
+    expect(migrated.schemaVersion).toBe(4);
     expect(migrated.ccm.source).toBe('manual');
     expect(migrated.digitalGain.bypass).toBe(false);
     expect(migrated.digitalGain.global).toBe(1);

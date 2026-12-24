@@ -17,6 +17,49 @@ describe('DNG import', () => {
     expect(meta.active).toEqual({ x: 0, y: 0, w: 32, h: 24 });
   });
 
+  it('parses ExposureTime, ISO and DNG 1.7 ImageSequenceInfo sequence metadata', () => {
+    const dng = makeTestDng({
+      width: 32,
+      height: 24,
+      exposureTimeUs: 1000,
+      iso: 200,
+      sequence: { sequenceId: 'camera-console.s1.f2', index: 2, count: 2, final: true },
+    });
+    const ab = dng.buffer.slice(dng.byteOffset, dng.byteOffset + dng.byteLength);
+    const meta = parseDngMetadata(ab);
+    expect(meta.exposureTime).toBeCloseTo(0.001, 7);
+    expect(meta.iso).toBe(200);
+    expect(meta.sequence).toEqual({
+      sequenceId: 'camera-console.s1.f2',
+      index: 2,
+      count: 2,
+      final: true,
+      sequenceType: 'Exposure Bracket',
+    });
+  });
+
+  it('parses ExposureTime and ISO from the Exif IFD of a standard DNG', () => {
+    const dng = makeTestDng({
+      width: 32,
+      height: 24,
+      exposureTimeUs: 4000,
+      iso: 400,
+      exifIfd: true,
+      sequence: { sequenceId: 'camera-console.exif.f0', index: 1, count: 2, final: false },
+    });
+    const ab = dng.buffer.slice(dng.byteOffset, dng.byteOffset + dng.byteLength);
+    const meta = parseDngMetadata(ab);
+    expect(meta.exposureTime).toBeCloseTo(0.004, 7);
+    expect(meta.iso).toBe(400);
+    expect(meta.sequence).toEqual({
+      sequenceId: 'camera-console.exif.f0',
+      index: 1,
+      count: 2,
+      final: false,
+      sequenceType: 'Exposure Bracket',
+    });
+  });
+
   it('detects a uniform DNG CFA as Y-channel input', () => {
     const dng = makeTestDng({ width: 32, height: 24, cfa: 'Y', black: 64, white: 4095 });
     const ab = dng.buffer.slice(dng.byteOffset, dng.byteOffset + dng.byteLength);
@@ -37,6 +80,23 @@ describe('DNG import', () => {
     expect(raw.levels.white[0]).toBe(4095);
     expect(raw.cfa.sites).toEqual(['R', 'G1', 'G2', 'B']);
     expect(raw.data[0]).toBeGreaterThan(0);
+  });
+
+  it('exposes capture metadata and sequence info on decoded DNG', async () => {
+    const dng = makeTestDng({
+      width: 32,
+      height: 24,
+      exposureTimeUs: 4000,
+      iso: 100,
+      sequence: { sequenceId: 'camera-console.s1.f0', index: 1, count: 2, final: false },
+    });
+    const ab = dng.buffer.slice(dng.byteOffset, dng.byteOffset + dng.byteLength);
+    const raw = await decodeDng(ab, { fileName: 'long.dng', fileSize: dng.length, sha256: 'long' });
+    expect(raw.capture?.exposureTimeUs).toBe(4000);
+    expect(raw.capture?.iso).toBe(100);
+    expect(raw.capture?.sequence?.sequenceId).toBe('camera-console.s1.f0');
+    expect(raw.capture?.sequence?.index).toBe(1);
+    expect(raw.capture?.sequence?.count).toBe(2);
   });
 
   it('decodes a mono DNG as a Y-channel layout without WB', async () => {

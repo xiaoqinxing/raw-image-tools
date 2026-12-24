@@ -57,17 +57,17 @@ export function ProjectMenu() {
 export function RelinkDialog() {
   const project = useStore((s) => s.pendingProject);
   const [loaded, setLoaded] = React.useState<Record<string, boolean>>({});
-  const [files, setFiles] = React.useState<Record<string, { raw?: File; flat?: File }>>({});
+  const [files, setFiles] = React.useState<Record<string, { raw?: File; flat?: File; short?: File }>>({});
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   if (!project) return null;
   const allLoaded = project.images.every((i) => loaded[i.id]);
 
-  const link = async (img: (typeof project.images)[number], raw: File, flat: File | null) => {
+  const link = async (img: (typeof project.images)[number], raw: File, flat: File | null, short: File | null) => {
     setBusy(true);
     setError(null);
     try {
-      await relinkProjectImage(img, raw, flat);
+      await relinkProjectImage(img, raw, flat, short);
       setLoaded((s) => ({ ...s, [img.id]: true }));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -95,12 +95,17 @@ export function RelinkDialog() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[11px] text-ink-200">{img.fileName}</div>
                   <div className="mono text-[10px] text-ink-500">{img.decodedMeta.width}×{img.decodedMeta.height} · {img.kind.toUpperCase()} · {img.sha256.slice(0, 12)}…</div>
+                  {img.fusion ? (
+                    <div className="mono mt-0.5 text-[10px] text-[#8fd4ff]">
+                      WDR 融合组 {img.fusion.ratio.toFixed(2)}× · short {img.fusion.short.fileName}
+                    </div>
+                  ) : null}
                 </div>
                 {loaded[img.id] ? <span className="badge badge-ok">已关联</span> : null}
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <label className="btn btn-xs cursor-pointer">
-                  选择 RAW
+                  {img.fusion ? '选择长帧 DNG' : '选择 RAW'}
                   <input
                     data-relink-main={img.id}
                     type="file"
@@ -111,11 +116,29 @@ export function RelinkDialog() {
                       const f = e.target.files?.[0];
                       if (!f) return;
                       setFiles((s) => ({ ...s, [img.id]: { ...s[img.id], raw: f } }));
-                      if (!img.flat) await link(img, f, null);
+                      if (!img.flat && !img.fusion) await link(img, f, null, null);
                       e.currentTarget.value = '';
                     }}
                   />
                 </label>
+                {img.fusion ? (
+                  <label className="btn btn-xs cursor-pointer">
+                    选择短帧 DNG
+                    <input
+                      data-relink-fusion={img.id}
+                      type="file"
+                      accept=".dng"
+                      className="hidden"
+                      disabled={busy}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        setFiles((s) => ({ ...s, [img.id]: { ...s[img.id], short: f } }));
+                        e.currentTarget.value = '';
+                      }}
+                    />
+                  </label>
+                ) : null}
                 {img.flat ? (
                   <>
                     <label className="btn btn-xs cursor-pointer">
@@ -135,17 +158,30 @@ export function RelinkDialog() {
                     </label>
                     <Button
                       className="btn-xs"
-                      disabled={busy || !files[img.id]?.raw}
+                      disabled={busy || !files[img.id]?.raw || (!!img.fusion && !files[img.id]?.short)}
                       onClick={() => {
                         const sel = files[img.id];
-                        if (sel?.raw) link(img, sel.raw, sel.flat ?? null);
+                        if (sel?.raw) link(img, sel.raw, sel.flat ?? null, sel.short ?? null);
                       }}
                     >
                       关联所选文件
                     </Button>
                   </>
                 ) : null}
-                {files[img.id]?.raw ? <span className="text-[10px] text-ink-500">RAW: {files[img.id]!.raw!.name}</span> : null}
+                {img.fusion && !img.flat ? (
+                  <Button
+                    className="btn-xs"
+                    disabled={busy || !files[img.id]?.raw || !files[img.id]?.short}
+                    onClick={() => {
+                      const sel = files[img.id];
+                      if (sel?.raw && sel.short) link(img, sel.raw, null, sel.short);
+                    }}
+                  >
+                    关联长/短帧
+                  </Button>
+                ) : null}
+                {files[img.id]?.raw ? <span className="text-[10px] text-ink-500">{img.fusion ? 'LONG' : 'RAW'}: {files[img.id]!.raw!.name}</span> : null}
+                {files[img.id]?.short ? <span className="text-[10px] text-ink-500">SHORT: {files[img.id]!.short!.name}</span> : null}
                 {files[img.id]?.flat ? <span className="text-[10px] text-ink-500">FLAT: {files[img.id]!.flat!.name}</span> : null}
               </div>
             </div>

@@ -141,6 +141,37 @@ export interface DiagnosticSuggestion {
   label: string;
 }
 
+export interface ExposureSequenceInfo {
+  sequenceId: string;
+  index: number;
+  count: number;
+  final: boolean;
+  sequenceType: string;
+}
+
+export interface CaptureMeta {
+  /** Exposure time in microseconds (DNG ExposureTime tag 33434). */
+  exposureTimeUs?: number;
+  iso?: number;
+  /** DNG 1.7 ImageSequenceInfo (tag 52548). */
+  sequence?: ExposureSequenceInfo;
+}
+
+export interface FusionFrameInfo {
+  fileName: string;
+  fileSize: number;
+  sha256: string;
+  exposureTimeUs: number;
+  sequenceIndex: number;
+}
+
+export interface FusionInfo {
+  sequenceId: string;
+  long: FusionFrameInfo;
+  short: FusionFrameInfo;
+  ratio: number;
+}
+
 export interface RawImage {
   id: string;
   fileName: string;
@@ -159,6 +190,7 @@ export interface RawImage {
   orientation: 1 | 3 | 6 | 8;
   decoder: { name: string; version: string; libraw?: string };
   diagnostics: RawDiagnostics;
+  capture?: CaptureMeta;
   createdAt: number;
 }
 
@@ -199,8 +231,23 @@ export interface FlatField {
   gainPreview?: ImageBitmap;
 }
 
+export interface FusionParams {
+  /** `fused` merges long/short in RAW CFA; `long` bypasses fusion for baseline comparison. */
+  mode: 'fused' | 'long';
+  /** Exposure ratio long/short (linear gain applied to the short frame). */
+  ratio: number;
+  /** Long-frame normalized level at which the short frame takes over. */
+  clipThreshold: number;
+  /** Width of the smooth transition below clipThreshold. */
+  transitionWidth: number;
+  /** Display exposure compensation in stops after CCM. */
+  exposureEv: number;
+  /** 0..1 highlight shoulder strength; 1 compresses to display range. */
+  highlightRolloff: number;
+}
+
 export interface PipelineParams {
-  schemaVersion: 3;
+  schemaVersion: 4;
   levels: {
     bypass: boolean;
     black: Vec4;
@@ -226,6 +273,7 @@ export interface PipelineParams {
     /** Global digital gain applied to every RAW CFA sample after WB. */
     global: number;
   };
+  fusion: FusionParams;
   demosaic: {
     bypass: boolean;
     algorithm: 'bilinear' | 'mhc' | 'ahd' | 'rcd';
@@ -363,6 +411,8 @@ export interface ProjectImage {
   rois?: Partial<Record<AnalysisKind, Rect>>;
   probes?: ProbePoint[];
   flat?: FlatFileRef;
+  /** WDR long/short exposure bracket metadata when this image was fused. */
+  fusion?: FusionInfo;
 }
 
 export interface FlatFileRef {

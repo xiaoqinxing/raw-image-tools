@@ -47,8 +47,14 @@ export function LeftRail({ onClose }: { onClose?: () => void }) {
                 <div className="mono mt-0.5 flex items-center gap-2 text-[10px] text-ink-500">
                   <span>{d.meta.geometry.active.w}×{d.meta.geometry.active.h}</span>
                   <span className="badge h-[15px] px-1 text-[9px]">{d.kind}</span>
+                  {d.fusion ? <span className="badge badge-ok h-[15px] px-1 text-[9px]">融合 {d.params.fusion.ratio.toFixed(1)}×</span> : null}
                   {d.flat ? <span className="text-[#7fe3ae]">FLAT</span> : null}
                 </div>
+                {d.fusion ? (
+                  <div className="mono mt-0.5 truncate text-[10px] text-ink-500" title={`${d.fusion.long.fileName} / ${d.fusion.short.fileName}`}>
+                    long / short · {d.fusion.long.exposureTimeUs}μs / {d.fusion.short.exposureTimeUs}μs
+                  </div>
+                ) : null}
               </button>
               <div className="mt-1 flex items-center gap-1">
                 {id !== activeId ? (

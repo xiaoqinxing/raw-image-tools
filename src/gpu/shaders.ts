@@ -38,6 +38,51 @@ void main() {
 }
 `;
 
+export const FUSION_FRAG = `${COMMON_HEADER}
+uniform highp usampler2D uLongRaw;
+uniform highp usampler2D uShortRaw;
+uniform ivec2 uSize;
+uniform ivec2 uLongOrigin;
+uniform ivec2 uShortOrigin;
+uniform ivec4 uSites;
+uniform vec4 uBlack;
+uniform vec4 uWhite;
+uniform int uClampNegative;
+uniform float uRatio;
+uniform float uClipThreshold;
+uniform float uTransitionWidth;
+out vec4 outColor;
+
+int siteAt(ivec2 p) {
+  p = clamp(p, ivec2(0), uSize - 1);
+  return uSites[(p.y & 1) * 2 + (p.x & 1)];
+}
+
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  if (p.x >= uSize.x || p.y >= uSize.y) discard;
+  int c = siteAt(p);
+  float white = max(1e-9, uWhite[c]);
+  float l = (float(texelFetch(uLongRaw, p + uLongOrigin, 0).r) - uBlack[c]) / white;
+  float s = (float(texelFetch(uShortRaw, p + uShortOrigin, 0).r) - uBlack[c]) / white;
+  if (uClampNegative == 1) {
+    l = max(l, 0.0);
+    s = max(s, 0.0);
+  }
+  float longWeight;
+  if (uTransitionWidth <= 0.0) {
+    longWeight = l < uClipThreshold ? 1.0 : 0.0;
+  } else {
+    float edge0 = max(0.0, uClipThreshold - uTransitionWidth);
+    longWeight = 1.0 - smoothstep(edge0, uClipThreshold, l);
+  }
+  bool allClip = l >= uClipThreshold && s >= uClipThreshold;
+  float fused = l * longWeight + s * uRatio * (1.0 - longWeight);
+  if (allClip) fused = 1.0;
+  outColor = vec4(fused, 0.0, 0.0, allClip ? 1.0 : 0.0);
+}
+`;
+
 export const FLAT_FRAG = `${COMMON_HEADER}
 uniform sampler2D uIn;
 uniform highp usampler2D uFlat;
@@ -323,8 +368,10 @@ void main() {
 
 export const MATRIX_FRAG = `${COMMON_HEADER}
 uniform sampler2D uIn;
+uniform sampler2D uClipMask;
 uniform ivec2 uSize;
 uniform mat3 uMatrix;
+uniform int uUseClipMask;
 out vec4 outColor;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
@@ -333,7 +380,24 @@ void main() {
   // White balance boosts clipped R/B far above 1 (for example 1.42x and
   // 2.54x), while G stays near 1. Feeding those unequal >1 values into a
   // matrix with negative off-diagonals turns clipped white into magenta.
-  vec3 v = min(texelFetch(uIn, p, 0).rgb, vec3(1.0));
+  // Fused WDR documents only clamp pixels that are saturated in every frame;
+  // highlights recovered from the short frame keep their >1 HDR range.
+  vec3 v = texelFetch(uIn, p, 0).rgb;
+  if (uUseClipMask == 0) {
+    v = min(v, vec3(1.0));
+  } else {
+    // Clip flags are stored per CFA site in the levels alpha channel. Only
+    // clamp when the whole 2x2 CFA cell is saturated in both frames; clamping
+    // by single site would toggle across the mosaic and create checkerboard
+    // artifacts around partially clipped highlights.
+    ivec2 cell = ivec2(p.x & ~1, p.y & ~1);
+    ivec2 hi = uSize - 1;
+    float mask = texelFetch(uClipMask, clamp(cell, ivec2(0), hi), 0).a;
+    mask *= texelFetch(uClipMask, clamp(cell + ivec2(1, 0), ivec2(0), hi), 0).a;
+    mask *= texelFetch(uClipMask, clamp(cell + ivec2(0, 1), ivec2(0), hi), 0).a;
+    mask *= texelFetch(uClipMask, clamp(cell + ivec2(1, 1), ivec2(0), hi), 0).a;
+    if (mask > 0.5) v = min(v, vec3(1.0));
+  }
   outColor = vec4(uMatrix * v, 1.0);
 }
 `;
@@ -356,16 +420,30 @@ export const GAMMA_FRAG = `${COMMON_HEADER}
 uniform sampler2D uIn;
 uniform ivec2 uSize;
 uniform int uMode;
+uniform int uToneActive;
+uniform float uToneEv;
+uniform float uToneRolloff;
 out vec4 outColor;
 vec3 srgbEncode(vec3 x) {
   vec3 a = 12.92 * x;
   vec3 b = 1.055 * pow(max(x, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
   return mix(a, b, step(vec3(0.0031308), x));
 }
+vec3 hdrDisplay(vec3 x) {
+  vec3 v = max(x, vec3(0.0)) * exp2(uToneEv);
+  float rolloff = clamp(uToneRolloff, 0.0, 1.0);
+  if (rolloff <= 0.0) return v;
+  const float knee = 0.8;
+  vec3 base = min(v, vec3(knee));
+  vec3 over = max(v - vec3(knee), vec3(0.0));
+  vec3 compressed = base + (1.0 - knee) * (1.0 - exp(-over / (1.0 - knee)));
+  return mix(v, compressed, rolloff);
+}
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   if (p.x >= uSize.x || p.y >= uSize.y) discard;
   vec3 v = texelFetch(uIn, p, 0).rgb;
+  if (uToneActive == 1) v = hdrDisplay(v);
   if (uMode == 0) v = srgbEncode(max(v, 0.0));
   else if (uMode == 1) v = pow(max(v, 0.0), vec3(1.0 / 2.2));
   outColor = vec4(v, 1.0);

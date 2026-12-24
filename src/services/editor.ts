@@ -2,6 +2,7 @@ import type {
   AnalysisKind,
   BareRawConfig,
   FlatField,
+  FusionFrameInfo,
   PipelineParams,
   PipelineSnapshot,
   Point,
@@ -14,7 +15,7 @@ import type {
   Rect,
   StageId,
 } from '../core/types';
-import { createDefaultParams, bypassStage, toPresetParams, fromPresetParams, paramsHash, linearPreviewFor, migrateParams } from '../core/pipeline/params';
+import { createDefaultParams, bypassStage, toPresetParams, fromPresetParams, paramsHash, linearPreviewFor, migrateParams, DEFAULT_FUSION_PARAMS, FUSION_LIMITS } from '../core/pipeline/params';
 import { getReference } from '../core/color/colorchecker-data';
 import { defaultColorCheckerSettings, normalizeColorCheckerSettings } from '../core/colorchecker/settings';
 import { decodeService, DecodeError } from './decode';
@@ -36,6 +37,20 @@ function legacyRoi(rois?: Partial<Record<AnalysisKind, Rect>>): Rect | null {
 
 function clearRenderSig(id: string): void {
   lastRenderSig.delete(id);
+}
+
+/** A snapshot keeps pipeline tweaks, while exposure ratio/mode stay bound to the document pair. */
+function snapshotParams(doc: ImageDoc, snap: PipelineSnapshot): PipelineParams {
+  const migrated = migrateParams(snap.params);
+  if (!doc.fusion) return migrated;
+  return {
+    ...migrated,
+    fusion: {
+      ...migrated.fusion,
+      ratio: doc.params.fusion.ratio,
+      mode: doc.params.fusion.mode,
+    },
+  };
 }
 
 function toast(message: string) {
@@ -164,15 +179,167 @@ function makeDoc(raw: RawImage, decodeMs: number, flat: FlatField | null = null)
   };
 }
 
+function fusionFrameInfo(raw: RawImage): FusionFrameInfo | null {
+  const sequence = raw.capture?.sequence;
+  const exposure = raw.capture?.exposureTimeUs;
+  if (!sequence || !exposure || !(exposure > 0)) return null;
+  return {
+    fileName: raw.fileName,
+    fileSize: raw.fileSize,
+    sha256: raw.sha256,
+    exposureTimeUs: exposure,
+    sequenceIndex: sequence.index,
+  };
+}
+
+function fusionCompatibility(first: RawImage, second: RawImage): string | null {
+  const seqA = first.capture?.sequence;
+  const seqB = second.capture?.sequence;
+  if (!seqA || !seqB) return '缺少曝光序列元数据';
+  if (seqA.sequenceType !== 'Exposure Bracket' || seqB.sequenceType !== 'Exposure Bracket') {
+    return '仅支持 Exposure Bracket 曝光序列';
+  }
+  if (seqA.sequenceId !== seqB.sequenceId) return '曝光序列 ID 不一致';
+  if (seqA.index === seqB.index) return '曝光序列帧序号重复';
+  if (seqA.count !== 2 || seqB.count !== 2) return `仅支持 2 帧 WDR 曝光融合，当前序列含 ${seqB.count} 帧`;
+  const a = first.geometry.active;
+  const b = second.geometry.active;
+  if (a.w !== b.w || a.h !== b.h) return '长/短帧有效尺寸不一致';
+  if (first.geometry.bitDepth !== second.geometry.bitDepth) return '长/短帧位宽不一致';
+  if (first.cfa.pattern !== second.cfa.pattern ||
+      first.cfa.sites.join(',') !== second.cfa.sites.join(',') ||
+      first.cfa.siteChannels.join(',') !== second.cfa.siteChannels.join(',')) {
+    return '长/短帧 CFA 排列或相位不一致';
+  }
+  if (first.orientation !== second.orientation) return '长/短帧方向元数据不一致';
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(first.levels.black[i] - second.levels.black[i]) > 1e-6 ||
+        Math.abs(first.levels.white[i] - second.levels.white[i]) > 1e-6) {
+      return '长/短帧黑/白电平不一致';
+    }
+  }
+  const expA = first.capture?.exposureTimeUs ?? 0;
+  const expB = second.capture?.exposureTimeUs ?? 0;
+  if (!(expA > 0) || !(expB > 0)) return '长/短帧 ExposureTime 缺失，无法计算曝光比';
+  if (Math.abs(expA - expB) < 0.5) return '长/短帧曝光时间相同，无法计算曝光比';
+  const ratio = Math.max(expA, expB) / Math.min(expA, expB);
+  if (ratio > FUSION_LIMITS.ratio.max) {
+    return `曝光比 ${ratio.toFixed(2)}× 超过上限 ${FUSION_LIMITS.ratio.max}×`;
+  }
+  const isoA = first.capture?.iso;
+  const isoB = second.capture?.iso;
+  if (isoA && isoB && Math.abs(isoA - isoB) > 0.5) {
+    return '长/短帧 ISO 不一致，无法按曝光时间比融合';
+  }
+  if (!fusionFrameInfo(first) || !fusionFrameInfo(second)) return '曝光序列元数据不完整';
+  return null;
+}
+
+/** Re-derive metadata-bound defaults from the long frame when the short frame arrived first. */
+function rebindParamsToLong(existing: PipelineParams, longRaw: RawImage): PipelineParams {
+  const next = structuredClone(existing);
+  const defaults = createDefaultParams(longRaw);
+  if (next.levels.source === 'metadata') {
+    next.levels = { ...next.levels, black: defaults.levels.black, white: defaults.levels.white, source: defaults.levels.source };
+    if (!next.digitalGain.bypass) next.digitalGain = { ...next.digitalGain, global: defaults.digitalGain.global };
+  }
+  if (next.wb.mode === 'as-shot') {
+    next.wb = { ...next.wb, multipliers: defaults.wb.multipliers, bypass: defaults.wb.bypass, mode: defaults.wb.mode };
+  }
+  if (next.ccm.source === 'dng' || next.ccm.source === 'identity') {
+    next.ccm = { ...next.ccm, matrix: defaults.ccm.matrix, source: defaults.ccm.source };
+  }
+  return next;
+}
+
+interface FusionAttachResult {
+  attached: boolean;
+  /** Warning to surface instead of the normal import toast when fusion was skipped. */
+  warning?: string;
+}
+
+async function tryAttachFusion(raw: RawImage, decodeMs: number): Promise<FusionAttachResult> {
+  const seq = raw.capture?.sequence;
+  if (!seq || seq.count !== 2) {
+    if (seq && seq.count > 2) {
+      return { attached: false, warning: `仅支持 2 帧 WDR 曝光融合；${raw.fileName} 已按单帧导入` };
+    }
+    return { attached: false };
+  }
+  const store = useStore.getState();
+  const existing = store.order
+    .map((id) => store.docs[id])
+    .find((doc) => doc && !doc.fusion && doc.meta.capture?.sequence?.sequenceId === seq.sequenceId);
+  if (!existing) return { attached: false };
+  const first = existing.meta;
+  const incompatibility = fusionCompatibility(first, raw);
+  if (incompatibility) {
+    return { attached: false, warning: `未自动融合 ${raw.fileName}：${incompatibility}，已按单帧导入` };
+  }
+  const firstInfo = fusionFrameInfo(first)!;
+  const secondInfo = fusionFrameInfo(raw)!;
+  const firstIsLong = firstInfo.exposureTimeUs > secondInfo.exposureTimeUs;
+  const longInfo = firstIsLong ? firstInfo : secondInfo;
+  const shortInfo = firstIsLong ? secondInfo : firstInfo;
+  const ratio = longInfo.exposureTimeUs / shortInfo.exposureTimeUs;
+  const session = sessions.get(existing.id);
+  if (!session) {
+    return { attached: false, warning: `未自动融合 ${raw.fileName}：首个曝光帧会话不可用，已按单帧导入` };
+  }
+  try {
+    // The worker already owns the first frame; send only the companion. When
+    // the first frame was short, the worker swaps long/short internally.
+    await session.attachFusion(raw, firstIsLong ? 'short' : 'long');
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    throw new Error(`多帧曝光融合失败：${message}`);
+  }
+  const longMeta = firstIsLong ? first : stripRaw(raw);
+  const params = firstIsLong ? structuredClone(existing.params) : rebindParamsToLong(existing.params, raw);
+  params.fusion = { ...DEFAULT_FUSION_PARAMS, ratio };
+  const snapshots = firstIsLong
+    ? existing.snapshots
+    : existing.snapshots.map((snap) => ({ ...snap, params: rebindParamsToLong(snap.params, raw) }));
+  store.updateDoc(existing.id, {
+    fileName: longInfo.fileName,
+    fileSize: longInfo.fileSize,
+    sha256: longInfo.sha256,
+    meta: stripRaw(longMeta),
+    fusion: {
+      sequenceId: seq.sequenceId,
+      long: longInfo,
+      short: shortInfo,
+      ratio,
+    },
+    params,
+    snapshots,
+    decodeMs: Math.max(existing.decodeMs, decodeMs),
+    analysis: {},
+    source: 'preview',
+  });
+  store.setActive(existing.id);
+  clearRenderSig(existing.id);
+  useStore.getState().setBusy(false);
+  toast(`已识别 WDR 曝光组：${longInfo.fileName} / ${shortInfo.fileName}，曝光比 ${ratio.toFixed(2)}×`);
+  renderActive();
+  return { attached: true };
+}
+
 export async function importDng(file: File): Promise<string | null> {
   const store = useStore.getState();
   store.setBusy(true, '正在解码 DNG…');
   try {
     const { raw, decodeMs } = await decodeService.decodeDng(file);
+    const fusion = await tryAttachFusion(raw, decodeMs);
+    if (fusion.attached) return null;
     await createSessionForRaw(raw, null);
     store.addDoc(makeDoc(raw, decodeMs));
     store.setBusy(false);
-    toast(`DNG 解码完成：${raw.geometry.active.w}×${raw.geometry.active.h}，${decodeMs.toFixed(0)} ms`);
+    if (fusion.warning) {
+      toast(fusion.warning);
+    } else {
+      toast(`DNG 解码完成：${raw.geometry.active.w}×${raw.geometry.active.h}，${decodeMs.toFixed(0)} ms`);
+    }
     renderActive();
     return null;
   } catch (e) {
@@ -309,7 +476,7 @@ export function renderActive(): void {
     const snap = state.abSnapshotId ? doc.snapshots.find((s) => s.id === state.abSnapshotId) : null;
     if (snap) {
       const mode = state.flicker ? 3 : state.diffMode ? 2 : 1;
-      compare = { paramsB: migrateParams(snap.params), targetB: state.selectedStage, mode };
+      compare = { paramsB: snapshotParams(doc, snap), targetB: state.selectedStage, mode };
     }
   }
   if (state.diffMode && !compare) {
@@ -475,7 +642,7 @@ export async function analyze(kind: AnalysisKind, options?: Record<string, unkno
       let targetB: StageId = stage;
       if (state.abMode === 'snapshot' && state.abSnapshotId) {
         const snap = doc.snapshots.find((s) => s.id === state.abSnapshotId);
-        if (snap) paramsB = migrateParams(snap.params);
+        if (snap) paramsB = snapshotParams(doc, snap);
       }
       extra = { ...extra, paramsB, targetB, gain: 6, signed: false };
     }
@@ -658,7 +825,7 @@ export function applySnapshot(id: string): void {
   if (!doc) return;
   const snap = doc.snapshots.find((s) => s.id === id);
   if (!snap) return;
-  state.setParams(doc.id, migrateParams(snap.params));
+  state.setParams(doc.id, snapshotParams(doc, snap));
   renderActive();
 }
 
@@ -773,6 +940,7 @@ export function buildProject(): ProjectFile {
       roi: d.roi,
       probes: d.probes,
       flat: d.flat ? flatRef(d.flat) : undefined,
+      fusion: d.fusion,
     };
   });
   const flatMap = new Map<string, FlatFileRef>();
@@ -846,12 +1014,30 @@ export async function openProjectFile(file: File): Promise<void> {
   }
 }
 
-export async function relinkProjectImage(projectImage: ProjectImage, file: File, flatFile?: File | null): Promise<string> {
+export async function relinkProjectImage(
+  projectImage: ProjectImage,
+  file: File,
+  flatFile?: File | null,
+  shortFile?: File | null,
+): Promise<string> {
   const rawResult = projectImage.kind === 'bare'
     ? await decodeService.decodeBare(file, projectImage.bareConfig!)
     : await decodeService.decodeDng(file);
   const { raw } = rawResult;
   raw.id = projectImage.id;
+  let shortRaw: RawImage | null = null;
+  if (projectImage.fusion) {
+    if (!shortFile) throw new Error('该图像是 WDR 多帧曝光组，需要同时选择短帧 DNG');
+    shortRaw = (await decodeService.decodeDng(shortFile)).raw;
+    const mismatch = fusionCompatibility(raw, shortRaw);
+    if (mismatch) throw new Error(`多帧曝光组不匹配：${mismatch}`);
+    if (raw.capture?.sequence?.sequenceId !== projectImage.fusion.sequenceId) {
+      throw new Error('多帧曝光组序列 ID 与工程记录不一致');
+    }
+    if ((raw.capture?.exposureTimeUs ?? 0) <= (shortRaw.capture?.exposureTimeUs ?? 0)) {
+      throw new Error('多帧曝光组的主文件应为长帧 DNG，请按“选择长帧 DNG”重新选择');
+    }
+  }
   let flat: FlatField | null = null;
   if (flatFile) {
     const isDng = /\.dng$/i.test(flatFile.name);
@@ -864,9 +1050,25 @@ export async function relinkProjectImage(projectImage: ProjectImage, file: File,
     await existing.destroy();
     sessions.delete(projectImage.id);
   }
-  await createSessionForRaw(raw, flat);
+  const fusion = projectImage.fusion && shortRaw
+    ? {
+        sequenceId: projectImage.fusion.sequenceId,
+        long: fusionFrameInfo(raw)!,
+        short: fusionFrameInfo(shortRaw)!,
+        ratio: fusionFrameInfo(raw)!.exposureTimeUs / fusionFrameInfo(shortRaw)!.exposureTimeUs,
+      }
+    : undefined;
+  const session = await createSessionForRaw(raw, flat);
+  try {
+    if (shortRaw) await session.attachFusion(shortRaw, 'short');
+  } catch (e) {
+    await session.destroy();
+    sessions.delete(projectImage.id);
+    throw e;
+  }
   const doc = makeDoc(raw, 0, flat);
   doc.bareConfig = projectImage.bareConfig;
+  doc.fusion = fusion;
   doc.params = migrateParams(projectImage.params);
   doc.snapshots = (projectImage.snapshots ?? []).map((s) => ({ ...structuredClone(s), params: migrateParams(s.params) }));
   doc.colorChecker = structuredClone(projectImage.colorChecker ?? { corners: null, referenceId: 'classic24-pre2014-d65' });
@@ -884,6 +1086,9 @@ export async function relinkProjectImage(projectImage: ProjectImage, file: File,
   useStore.getState().addDoc(doc);
   if (projectImage.sha256 && raw.sha256 !== projectImage.sha256) {
     useStore.getState().setToast(`SHA-256 不匹配：${file.name}；参数已恢复，但文件可能不是原图`);
+  }
+  if (projectImage.fusion?.short && shortRaw && shortRaw.sha256 !== projectImage.fusion.short.sha256) {
+    useStore.getState().setToast(`SHA-256 不匹配：${shortFile?.name ?? 'short'}；多帧曝光组可能不是原文件`);
   }
   return doc.id;
 }

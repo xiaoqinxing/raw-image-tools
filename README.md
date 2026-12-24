@@ -5,6 +5,7 @@
 **把 ISP 实验室装进浏览器。**
 
 DNG / 裸 RAW → 黑白电平 → 平场 → 白平衡 → 数字增益 → 去马赛克 → 降噪 → CCM → Gamma → 色调曲线 → CSC → USM → PNG<br/>
+WDR long/short 多帧曝光组 → RAW CFA 曝光比融合 → 同一套 ISP 管线<br/>
 解码、处理、分析、导出全部在本地完成，无后端、无上传、无账号。
 
 [![CI](https://github.com/xiaoqinxing/raw-image-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaoqinxing/raw-image-tools/actions/workflows/ci.yml)
@@ -68,7 +69,7 @@ RAW Lab 反过来，把 **从 CFA 到 sRGB 的整条 ISP 管线摊开给你看**
 | 4 | 数字增益 | raw CFA | 全局增益；WB 之后、去马赛克之前；默认开启并按 W/(W−B) 补偿黑电平扣除，避免过曝高光发粉 |
 | 5 | 去马赛克 | camera RGB | Fast：GPU MHC（5×5 Malvar-He-Cutler）/ Bilinear；Quality：Worker/CPU 净室 AHD 近似 |
 | 6 | 降噪 | camera RGB | Guided（亮度/色度分离）或 Bilateral（可分离交叉双边近似），GPU 多 pass |
-| 7 | CCM | camera RGB → linear sRGB | DNG ForwardMatrix / ColorMatrix 相机 Profile、手动 3×3、ColorChecker 拟合；矩阵输入上钳到 1，避免过曝高光经负系数 CCM 发粉 |
+| 7 | CCM | camera RGB → linear sRGB | DNG ForwardMatrix / ColorMatrix 相机 Profile、手动 3×3、ColorChecker 拟合；单帧矩阵输入上钳到 1，避免过曝高光经负系数 CCM 发粉；WDR 融合文档仅对全饱和掩码钳制，短帧恢复出的 >1 高光保留 |
 | 8 | Gamma | linear sRGB → display sRGB | sRGB / Gamma 2.2 / Linear；bypass 时按线性值直接显示（工具栏标记 LINEAR） |
 | 9 | 色调曲线 | display sRGB | RGB 复合 + R/G/B 单通道单调三次曲线；端点可调黑白；LUT ≤4096；依赖 Gamma 阶段 |
 | 10 | CSC | display sRGB → YUV → display sRGB | BT.709 / BT.601 / BT.2020 标准矩阵 + 饱和度 / 对比度 / 色调 / 亮度（Gamma 编码域） |
@@ -84,6 +85,15 @@ RAW Lab 反过来，把 **从 CFA 到 sRGB 的整条 ISP 管线摊开给你看**
 - 阶段缓存：只重算参数变化影响的下游阶段；全分辨率只保留目标阶段。
 - 预览按偶数因子降采样，保持 2×2 CFA 相位；24MP 预览约 1500×1000。
 - 全分辨率 ≤48MP 原生；>48MP 自动降级到资源上限（约 12MP 纹理），避免 OOM。
+
+### WDR 多帧曝光融合（RAW CFA）
+
+- 面向 WDR 2to1 `long`/`short` 两张 DNG：读取 `ExposureTime`/`ISO` 与 DNG 1.7 `ImageSequenceInfo`（tag 52548，`Exposure Bracket`），同序列的第二帧到达后自动合并为一个融合文档（左侧图像栏显示 `融合 N×` 标记），不产生多份重复图像。
+- 曝光比自动取 `长帧曝光 / 短帧曝光`，可在面板修改或一键恢复自动值；仅接受 `Exposure Bracket` 序列，长/短帧尺寸、CFA 排列与相位、位宽、方向、黑/白电平、ISO、曝光时间或序列类型不合法时拒绝自动融合并提示原因。短帧先到时按长帧元数据重新绑定电平/WB/CCM 参数，保证到达顺序不影响颜色结果。
+- 在 **RAW CFA 域**融合：两帧各自按黑/白电平归一化，短帧乘以曝光比进入长帧线性域；长帧低于饱和阈值时优先使用长帧，接近阈值时按可调过渡宽度平滑切换到短帧恢复高光；两帧都饱和的像素标记全饱和掩码，不虚构细节。
+- 融合结果保持浮点 RAW CFA，继续走平场/白平衡/数字增益/去马赛克/降噪/CCM；仅当 2×2 CFA 单元在两帧都饱和时才对该像素钳制，避免部分饱和高光产生棋盘格伪影。Gamma 前提供曝光补偿（EV）与高光压缩（0–100%），便于观察恢复出的 >1 高光。
+- 面板可切换“融合结果 / 长帧原始”对比，融合文档的直方图、波形、SNR/MTF、差异分析与 PNG 导出复用现有功能；工程 JSON 保存融合组，重开时需同时重新关联长帧与短帧 DNG。
+- 首版限制：仅支持 2 帧 long/short 序列（不处理 3 帧以上或 DCG 单帧内融合）；不做帧间运动配准，运动场景可能鬼影；分析阶段不提供融合结果 DNG 导出。
 
 ### ISP 分析与 ColorChecker
 
@@ -101,7 +111,7 @@ RAW Lab 反过来，把 **从 CFA 到 sRGB 的整条 ISP 管线摊开给你看**
 ### 工程、预设与多图对比
 
 - 工程 JSON：图像元数据、裸 RAW 配置、管线参数、快照、ColorChecker、统一分析 ROI、视图与布局；不嵌入 RAW 本体。
-- 打开工程后逐张重新关联 RAW，SHA-256 校验；支持同时关联平场。
+- 打开工程后逐张重新关联 RAW，SHA-256 校验；支持同时关联平场；WDR 融合文档需同时关联长帧与短帧 DNG，缺少短帧会明确报错。
 - 自动保存到 IndexedDB，可从工程菜单恢复。
 - 预设只保存管线参数，支持导入 / 导出 / 删除。
 - 快照保存同一 RAW 的多组参数，可应用或作为 A/B 参考。
@@ -214,6 +224,7 @@ npm run build
 
 ## 已知限制
 
+- WDR 多帧融合首版只支持 2 帧 `Exposure Bracket` long/short DNG 序列，且要求两帧尺寸、CFA、位宽、方向、黑/白电平与 ISO 一致、曝光比不超过 64×；不做帧间配准，运动区域可能产生鬼影。
 - AHD 是净室方向性近似实现，不是 GPL 参考实现逐行移植；RCD 尚未实现。
 - Y 通道（单色）输入没有色彩信息：去马赛克默认 BYP，亮度在进入 RGB 阶段前直接展开；WB/CCM 默认 BYP，ColorChecker 拟合不可用。
 - 色调曲线是显示域 1D 单调曲线，不含 Lightroom 的参数曲线分区、HSL/颜色分级或局部蒙版；LUT 默认 4096 点并受 `MAX_TEXTURE_SIZE` 限制。

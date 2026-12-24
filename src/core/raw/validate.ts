@@ -13,7 +13,14 @@ export function analyzeRaw(
 ): RawDiagnostics {
   const { active } = geometry;
   const pixelCount = active.w * active.h;
-  const step = pixelCount > 8_000_000 ? Math.ceil(pixelCount / 8_000_000) : 1;
+  // Sample complete 2x2 CFA blocks so every channel (including both greens)
+  // keeps its parity. A single pixel step that happens to be even would only
+  // visit even columns and leave half the CFA sites unsampled on >8 MP images.
+  const blockStep = pixelCount > 8_000_000
+    ? Math.max(1, Math.ceil(Math.sqrt(pixelCount / 8_000_000)))
+    : 1;
+  const blocksW = Math.ceil(active.w / 2);
+  const blocksH = Math.ceil(active.h / 2);
   const hists = Array.from({ length: 4 }, () => new Uint32Array(HIST_BINS));
   const mins = [Infinity, Infinity, Infinity, Infinity];
   const maxs = [-Infinity, -Infinity, -Infinity, -Infinity];
@@ -22,18 +29,26 @@ export function analyzeRaw(
   const totalByCh = [0, 0, 0, 0];
   let sampled = 0;
 
-  for (let y = 0; y < active.h; y++) {
-    const row = (active.y + y) * geometry.storedWidth + active.x;
-    for (let x = 0; x < active.w; x += step) {
-      const v = data[row + x];
-      const ch = cfa.siteChannels[(y & 1) * 2 + (x & 1)];
-      if (v < mins[ch]) mins[ch] = v;
-      if (v > maxs[ch]) maxs[ch] = v;
-      hists[ch][Math.min(HIST_BINS - 1, v)]++;
-      if (v < levels.black[ch]) belowByCh[ch]++;
-      if (v > levels.white[ch]) aboveByCh[ch]++;
-      totalByCh[ch]++;
-      sampled++;
+  for (let by = 0; by < blocksH; by += blockStep) {
+    const y0 = by * 2;
+    for (let bx = 0; bx < blocksW; bx += blockStep) {
+      const x0 = bx * 2;
+      for (let dy = 0; dy < 2 && y0 + dy < active.h; dy++) {
+        const y = y0 + dy;
+        const row = (active.y + y) * geometry.storedWidth + active.x;
+        for (let dx = 0; dx < 2 && x0 + dx < active.w; dx++) {
+          const x = x0 + dx;
+          const v = data[row + x];
+          const ch = cfa.siteChannels[(y & 1) * 2 + (x & 1)];
+          if (v < mins[ch]) mins[ch] = v;
+          if (v > maxs[ch]) maxs[ch] = v;
+          hists[ch][Math.min(HIST_BINS - 1, v)]++;
+          if (v < levels.black[ch]) belowByCh[ch]++;
+          if (v > levels.white[ch]) aboveByCh[ch]++;
+          totalByCh[ch]++;
+          sampled++;
+        }
+      }
     }
   }
   const belowBlack = belowByCh.reduce((a, b) => a + b, 0);

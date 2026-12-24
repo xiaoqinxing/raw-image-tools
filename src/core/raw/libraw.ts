@@ -226,6 +226,15 @@ export async function decodeDng(buffer: ArrayBuffer, opts: DngDecodeOptions): Pr
       wb: { asShot, source: asShot ? (meta?.asShotNeutral ? 'dng' : 'libraw') : 'none' },
       color,
       orientation,
+      capture: meta
+        ? {
+            exposureTimeUs: meta.exposureTime && meta.exposureTime > 0
+              ? Math.round(meta.exposureTime * 1_000_000)
+              : undefined,
+            iso: meta.iso,
+            sequence: meta.sequence,
+          }
+        : undefined,
       decoder: {
         name: 'LibRaw WASM',
         version: LibRaw.version(),

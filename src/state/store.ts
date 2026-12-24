@@ -3,6 +3,7 @@ import type {
   AnalysisKind,
   AnalysisResult,
   FlatField,
+  FusionInfo,
   PipelineParams,
   PipelineSnapshot,
   Preset,
@@ -31,6 +32,8 @@ export interface ImageDoc {
   bareConfig?: BareRawConfig;
   flatConfig?: BareRawConfig;
   meta: RawImage;
+  /** Present when this document is an auto-grouped WDR long/short exposure pair. */
+  fusion?: FusionInfo;
   params: PipelineParams;
   snapshots: PipelineSnapshot[];
   flat: FlatField | null;

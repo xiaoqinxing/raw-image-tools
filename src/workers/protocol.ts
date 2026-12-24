@@ -25,6 +25,14 @@ export interface CompareRequest {
 export type RenderWorkerRequest =
   | { type: 'init'; canvas: OffscreenCanvas }
   | { type: 'loadRaw'; raw: import('../core/types').RawImage; flat?: import('../core/types').FlatField | null }
+  | {
+      type: 'attachFusion';
+      requestId: string;
+      companion: import('../core/types').RawImage;
+      /** Role of the newly attached companion; the loaded raw has the opposite role. */
+      companionRole: 'long' | 'short';
+      flat?: import('../core/types').FlatField | null;
+    }
   | { type: 'setFlat'; flat: import('../core/types').FlatField | null }
   | {
       type: 'renderPreview';
@@ -77,4 +85,5 @@ export type RenderWorkerEvent =
   | { type: 'grayPicked'; requestId: string; multipliers: import('../core/types').Vec4; means: import('../core/types').Vec4; stage: import('../core/types').StageId }
   | { type: 'chartWb'; requestId: string; result: import('../core/types').ColorCheckerWbResult }
   | { type: 'probePixel'; requestId: string; sample: import('../core/types').ProbeSample | null }
+  | { type: 'fusionAttached'; requestId: string }
   | { type: 'error'; requestId?: string; message: string; stack?: string };

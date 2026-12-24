@@ -69,7 +69,7 @@ export class ImageSession {
       this.callbacks.onError(msg.message);
       return;
     }
-    if (msg.type === 'pixels' || msg.type === 'exported' || msg.type === 'analysis' || msg.type === 'grayPicked' || msg.type === 'probePixel' || msg.type === 'chartWb') {
+    if (msg.type === 'pixels' || msg.type === 'exported' || msg.type === 'analysis' || msg.type === 'grayPicked' || msg.type === 'probePixel' || msg.type === 'chartWb' || msg.type === 'fusionAttached') {
       const p = this.pending.get(msg.requestId);
       if (p) {
         this.pending.delete(msg.requestId);
@@ -80,7 +80,9 @@ export class ImageSession {
               ? msg.sample
               : msg.type === 'chartWb'
                 ? msg.result
-                : msg,
+                : msg.type === 'fusionAttached'
+                  ? undefined
+                  : msg,
         );
       }
     }
@@ -98,6 +100,30 @@ export class ImageSession {
     if (raw.data?.buffer) transfer.push(raw.data.buffer);
     if (flat?.raw.data?.buffer) transfer.push(flat.raw.data.buffer);
     await this.post({ type: 'loadRaw', raw, flat }, transfer);
+  }
+
+  async attachFusion(
+    companion: RawImage,
+    companionRole: 'long' | 'short',
+    flat?: FlatField | null,
+  ): Promise<void> {
+    const requestId = `f${++this.seq}`;
+    const transfer: Transferable[] = [];
+    if (companion.data?.buffer) transfer.push(companion.data.buffer);
+    const message: RenderWorkerRequest = flat === undefined
+      ? { type: 'attachFusion', requestId, companion, companionRole }
+      : { type: 'attachFusion', requestId, companion, companionRole, flat };
+    if (flat !== undefined && flat?.raw.data?.buffer) transfer.push(flat.raw.data.buffer);
+    await new Promise<void>((resolve, reject) => {
+      this.pending.set(requestId, { resolve: () => resolve(), reject });
+      this.post(message, transfer).catch((e) => {
+        this.pending.delete(requestId);
+        reject(e);
+      });
+    });
+    // Update session metadata only after the worker has committed the pair.
+    if (companionRole === 'long') this.rawMeta = stripRaw(companion);
+    if (flat !== undefined) this.flatMeta = flat ? stripFlat(flat) : null;
   }
 
   async setFlat(flat: FlatField | null): Promise<void> {

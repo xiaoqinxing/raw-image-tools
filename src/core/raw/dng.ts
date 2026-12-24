@@ -1,4 +1,4 @@
-import type { CfaPattern, DngColorMeta, Mat3, Rect, Vec4 } from '../types';
+import type { CfaPattern, DngColorMeta, ExposureSequenceInfo, Mat3, Rect, Vec4 } from '../types';
 import { defaultLevelsForBitDepth, normalizeBitDepth } from './levels';
 
 export interface DngTags {
@@ -24,6 +24,9 @@ export interface DngTags {
   asShotNeutral?: [number, number, number];
   asShotWhiteXY?: [number, number];
   baselineExposure?: number;
+  exposureTime?: number;
+  iso?: number;
+  sequence?: ExposureSequenceInfo;
   make?: string;
   model?: string;
   uniqueCameraModel?: string;
@@ -124,6 +127,40 @@ function asNumbers(v: TagValue | undefined): number[] | undefined {
 
 function asString(v: TagValue | undefined): string | undefined {
   return typeof v === 'string' ? v : undefined;
+}
+
+function parseImageSequenceInfo(v: TagValue | undefined): ExposureSequenceInfo | undefined {
+  if (!(v instanceof Uint8Array) || v.length < 12) return undefined;
+  const nul = (start: number): number => {
+    for (let i = start; i < v.length; i++) if (v[i] === 0) return i;
+    return -1;
+  };
+  const idEnd = nul(0);
+  if (idEnd < 0) return undefined;
+  const sequenceId = new TextDecoder().decode(v.subarray(0, idEnd));
+  // DNG 1.7 field order: Sequence ID, Sequence Type, Frame Info, Index BE,
+  // Count BE, Final byte.
+  const typeStart = idEnd + 1;
+  const typeEnd = nul(typeStart);
+  if (typeEnd < 0) return undefined;
+  const sequenceType = new TextDecoder().decode(v.subarray(typeStart, typeEnd));
+  const frameStart = typeEnd + 1;
+  const frameEnd = nul(frameStart);
+  if (frameEnd < 0) return undefined;
+  const offset = frameEnd + 1;
+  if (offset + 9 > v.length) return undefined;
+  const view = new DataView(v.buffer, v.byteOffset, v.byteLength);
+  const index = view.getUint32(offset, false);
+  const count = view.getUint32(offset + 4, false);
+  const finalByte = v[offset + 8];
+  if (!sequenceId || index < 1 || count < 1 || index > count) return undefined;
+  return {
+    sequenceId,
+    index,
+    count,
+    final: finalByte === 1,
+    sequenceType,
+  };
 }
 
 function asMat3(v: TagValue | undefined): Mat3 | undefined {
@@ -245,8 +282,15 @@ export function parseDngMetadata(buffer: ArrayBuffer): DngTags {
   if (!ifd0.size) throw new Error('DNG 没有可读的 IFD0');
 
   const subIfds = asNumbers(ifd0.get(330)) ?? [];
-  const candidates = [ifd0, ...subIfds.map((offset) => readIfd(r, offset))];
-  const rawIfd = candidates.find((t) => {
+  const imageIfds = [ifd0, ...subIfds.map((offset) => readIfd(r, offset))];
+  const exifIfds: Map<number, TagValue>[] = [];
+  const exifOffset = firstNum(ifd0.get(34665));
+  if (exifOffset !== undefined && exifOffset > 0) {
+    const exif = readIfd(r, exifOffset);
+    if (exif.size) exifIfds.push(exif);
+  }
+  const candidates = [...imageIfds, ...exifIfds];
+  const rawIfd = imageIfds.find((t) => {
     const photo = firstNum(t.get(262));
     return t.has(33421) || t.has(33422) || photo === 32803 || photo === 34892;
   }) ?? ifd0;
@@ -279,6 +323,10 @@ export function parseDngMetadata(buffer: ArrayBuffer): DngTags {
   if (![1, 3, 6, 8].includes(orientationRaw)) {
     warnings.push(`DNG Orientation=${orientationRaw} 包含镜像或未支持方向，首版按不旋转显示。`);
   }
+  const exposureSeconds = firstNum(merged.get(33434));
+  const isoRaw = firstNum(merged.get(34855));
+  const iso = isoRaw !== undefined && isoRaw > 0 ? isoRaw : undefined;
+  const sequence = parseImageSequenceInfo(merged.get(52548));
 
   const color: DngColorMeta = {
     colorMatrix1: asMat3(merged.get(50721)),
@@ -349,6 +397,9 @@ export function parseDngMetadata(buffer: ArrayBuffer): DngTags {
     asShotNeutral: color.asShotNeutral,
     asShotWhiteXY: color.asShotWhiteXY,
     baselineExposure: color.baselineExposure,
+    exposureTime: exposureSeconds,
+    iso,
+    sequence,
     make: color.make,
     model: color.model,
     uniqueCameraModel: color.uniqueCameraModel,

@@ -1,6 +1,7 @@
 import type {
   CscStandard,
   Domain,
+  FusionParams,
   Mat3,
   PipelineParams,
   PresetPipelineParams,
@@ -13,6 +14,23 @@ import { createIdentityToneCurvePoints, sanitizeToneCurvePointsSet } from '../co
 import { cscTransform, type CscTransform } from '../color/yuv';
 import { blackLevelCompensationGain, defaultLevelsForBitDepth } from '../raw/levels';
 import { isMonoCfa } from '../raw/cfa';
+
+export const DEFAULT_FUSION_PARAMS: FusionParams = {
+  mode: 'fused',
+  ratio: 1,
+  clipThreshold: 0.95,
+  transitionWidth: 0.04,
+  exposureEv: 0,
+  highlightRolloff: 1,
+};
+
+export const FUSION_LIMITS = {
+  ratio: { min: 1, max: 64 },
+  clipThreshold: { min: 0.5, max: 1 },
+  transitionWidth: { min: 0, max: 0.5 },
+  exposureEv: { min: -8, max: 8 },
+  highlightRolloff: { min: 0, max: 1 },
+} as const;
 
 export const STAGE_ORDER: StageId[] = [
   'levels',
@@ -128,7 +146,7 @@ export function createDefaultParams(raw?: RawImage): PipelineParams {
   const black = raw?.levels.black ?? levels.black;
   const white = raw?.levels.white ?? levels.white;
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     levels: {
       bypass: false,
       black,
@@ -153,6 +171,7 @@ export function createDefaultParams(raw?: RawImage): PipelineParams {
       bypass: false,
       global: blackLevelCompensationGain(black, white),
     },
+    fusion: { ...DEFAULT_FUSION_PARAMS },
     demosaic: {
       bypass: mono,
       algorithm: 'mhc',
@@ -291,11 +310,12 @@ export function migrateParams(input: unknown): PipelineParams {
   const merged: PipelineParams = {
     ...base,
     ...(legacy as unknown as PipelineParams),
-    schemaVersion: 3,
+    schemaVersion: 4,
     levels: stageValue(base.levels, legacy.levels),
     flat: stageValue(base.flat, legacy.flat),
     wb: stageValue(base.wb, legacy.wb),
     digitalGain: stageValue(base.digitalGain, legacy.digitalGain),
+    fusion: stageValue(base.fusion, legacy.fusion),
     demosaic: stageValue(base.demosaic, legacy.demosaic),
     denoise: stageValue(base.denoise, legacy.denoise),
     ccm: stageValue(base.ccm, legacy.ccm),
@@ -344,6 +364,7 @@ export function migrateParams(input: unknown): PipelineParams {
   merged.csc.contrast = clampNumber(merged.csc.contrast, 0, 200, 100);
   merged.csc.hue = clampNumber(merged.csc.hue, -180, 180, 0);
   merged.csc.brightness = clampNumber(merged.csc.brightness, -100, 100, 0);
+  merged.fusion = sanitizeFusionParams(merged.fusion);
 
   if (version >= 3) {
     merged.digitalGain = {
@@ -372,6 +393,19 @@ function sanitizeVec4(value: unknown, fallback: Vec4): Vec4 {
   return [...value] as Vec4;
 }
 
+function sanitizeFusionParams(value: Partial<FusionParams> | undefined): FusionParams {
+  const base = createDefaultParams().fusion;
+  const v = isRecord(value) ? value : {};
+  return {
+    mode: v.mode === 'long' ? 'long' : 'fused',
+    ratio: clampNumber(v.ratio, FUSION_LIMITS.ratio.min, FUSION_LIMITS.ratio.max, base.ratio),
+    clipThreshold: clampNumber(v.clipThreshold, FUSION_LIMITS.clipThreshold.min, FUSION_LIMITS.clipThreshold.max, base.clipThreshold),
+    transitionWidth: clampNumber(v.transitionWidth, FUSION_LIMITS.transitionWidth.min, FUSION_LIMITS.transitionWidth.max, base.transitionWidth),
+    exposureEv: clampNumber(v.exposureEv, FUSION_LIMITS.exposureEv.min, FUSION_LIMITS.exposureEv.max, base.exposureEv),
+    highlightRolloff: clampNumber(v.highlightRolloff, FUSION_LIMITS.highlightRolloff.min, FUSION_LIMITS.highlightRolloff.max, base.highlightRolloff),
+  };
+}
+
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.max(min, Math.min(max, value));
@@ -392,6 +426,12 @@ export function fromPresetParams(p: PresetPipelineParams, current: PipelineParam
     ...migrated,
     flat: { ...structuredClone(migrated.flat), flatId: current.flat.flatId },
     output: { ...structuredClone(migrated.output), crop: current.output.crop },
+    // Exposure ratio and view mode are bound to the document's WDR pair.
+    fusion: {
+      ...structuredClone(migrated.fusion),
+      ratio: current.fusion.ratio,
+      mode: current.fusion.mode,
+    },
   } as PipelineParams;
 }
 

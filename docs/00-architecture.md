@@ -332,7 +332,7 @@ interface StageContract<P> {
 }
 
 interface PipelineParams {
-  schemaVersion: 1;
+  schemaVersion: 4;
 
   levels: {
     bypass: boolean;
@@ -355,6 +355,20 @@ interface PipelineParams {
     mode: 'as-shot' | 'custom' | 'picked';
     multipliers: Vec4;               // 归一化 G=1
     pick: { x: number; y: number; radius: number } | null;
+  };
+
+  digitalGain: {
+    bypass: boolean;
+    global: number;                  // 黑电平扣除后的满幅补偿
+  };
+
+  fusion: {
+    mode: 'fused' | 'long';          // long 为长帧基线对比
+    ratio: number;                   // 长/短曝光比，默认 1
+    clipThreshold: number;           // 0.5..1，默认 0.95
+    transitionWidth: number;         // 0..0.5，默认 0.04
+    exposureEv: number;              // -8..8 EV，CCM 后 Gamma 前
+    highlightRolloff: number;        // 0..1，CCM 后 Gamma 前高光压缩
   };
 
   demosaic: {
@@ -490,6 +504,7 @@ interface ProjectImage {
   params: PipelineParams;
   snapshots: PipelineSnapshot[];
   colorChecker?: ColorCheckerSession;
+  fusion?: FusionInfo;               // WDR 序列、长/短帧与自动曝光比
 }
 
 interface FlatFileRef {
@@ -671,6 +686,7 @@ G_0 = \max_c \frac{W_c}{W_c - B_c}
 - 默认保留负值（噪声/黑电平误差分析），在 gamma 前 clamp；UI 可切换 `clampNegative`。
 - 白电平可超过 1（高光余量），不在此处 clip；输出阶段/显示时 clamp。
 - 参数 schema v3 将原先折叠在 `(W-B)` 分母中的补偿移到 digitalGain；迁移旧工程/预设时会组合旧有效增益与补偿系数，保持最终输出不变。
+- 参数 schema v4 新增 `fusion`（`mode/ratio/clipThreshold/transitionWidth/exposureEv/highlightRolloff`）。WDR 融合文档在 levels 阶段内以 RAW CFA 域合并双帧，不新增独立 StageId；`ProjectImage.fusion` 保存序列与长/短帧信息，worker 通过 `attachFusion` 在同会话内附加伴随帧。
 
 ### 5.3 Stage 2：平场/镜头暗影
 
