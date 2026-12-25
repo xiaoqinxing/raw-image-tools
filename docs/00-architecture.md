@@ -365,7 +365,7 @@ interface PipelineParams {
   fusion: {
     mode: 'fused' | 'long';          // long 为长帧基线对比
     ratio: number;                   // 长/短曝光比，默认 1
-    clipThreshold: number;           // 0.5..1，默认 0.95
+    clipThreshold: number;           // 0.5..1，默认 0.95；长帧相对传感器满幅切换阈值
     transitionWidth: number;         // 0..0.5，默认 0.04
     exposureEv: number;              // -8..8 EV，CCM 后 Gamma 前
     highlightRolloff: number;        // 0..1，CCM 后 Gamma 前高光压缩
@@ -687,6 +687,7 @@ G_0 = \max_c \frac{W_c}{W_c - B_c}
 - 白电平可超过 1（高光余量），不在此处 clip；输出阶段/显示时 clamp。
 - 参数 schema v3 将原先折叠在 `(W-B)` 分母中的补偿移到 digitalGain；迁移旧工程/预设时会组合旧有效增益与补偿系数，保持最终输出不变。
 - 参数 schema v4 新增 `fusion`（`mode/ratio/clipThreshold/transitionWidth/exposureEv/highlightRolloff`）。WDR 融合文档在 levels 阶段内以 RAW CFA 域合并双帧，不新增独立 StageId；`ProjectImage.fusion` 保存序列与长/短帧信息，worker 通过 `attachFusion` 在同会话内附加伴随帧。
+- WDR 融合在 levels 阶段内按黑电平扣除后的传感器满幅 \((W_c - B_c)\) 归一化判断阈值与短帧饱和：长帧过渡由 `clipThreshold/transitionWidth` 控制，短帧饱和阈值固定为相对满幅 0.98，不随 `clipThreshold` 降低而把未饱和短帧误判为饱和；输出再换算回 levels 域 `(dn - black) / white` 供数字增益还原。融合饱和掩码按 CFA 位点写入 alpha，CCM 在 2×2 单元内任一位点标记饱和时对该单元按 RGB 通道钳制到 1：单元级判定避免逐位点棋盘格，按通道钳制避免部分饱和高光把封顶位点与 >1 恢复通道混合后经负系数 CCM 发紫，同时保留未饱和短帧恢复出的 >1 高光。
 
 ### 5.3 Stage 2：平场/镜头暗影
 

@@ -1,3 +1,5 @@
+import { FUSION_SHORT_CLIP_THRESHOLD } from '../core/pipeline/params';
+
 export const FULLSCREEN_VERT = `#version 300 es
 precision highp float;
 const vec2 positions[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
@@ -63,8 +65,14 @@ void main() {
   if (p.x >= uSize.x || p.y >= uSize.y) discard;
   int c = siteAt(p);
   float white = max(1e-9, uWhite[c]);
-  float l = (float(texelFetch(uLongRaw, p + uLongOrigin, 0).r) - uBlack[c]) / white;
-  float s = (float(texelFetch(uShortRaw, p + uShortOrigin, 0).r) - uBlack[c]) / white;
+  // Fusion thresholds are relative to the black-subtracted sensor span, so
+  // full-scale clipping is 1.0 even when black level is non-zero. The output is
+  // converted back to the levels domain ((dn - black) / white) for the
+  // downstream digital gain stage.
+  float span = max(1e-9, uWhite[c] - uBlack[c]);
+  float sat = span / white;
+  float l = (float(texelFetch(uLongRaw, p + uLongOrigin, 0).r) - uBlack[c]) / span;
+  float s = (float(texelFetch(uShortRaw, p + uShortOrigin, 0).r) - uBlack[c]) / span;
   if (uClampNegative == 1) {
     l = max(l, 0.0);
     s = max(s, 0.0);
@@ -76,10 +84,15 @@ void main() {
     float edge0 = max(0.0, uClipThreshold - uTransitionWidth);
     longWeight = 1.0 - smoothstep(edge0, uClipThreshold, l);
   }
-  bool allClip = l >= uClipThreshold && s >= uClipThreshold;
+  // The short frame is clipped only at its own sensor ceiling. Comparing it
+  // against uClipThreshold would mark moderately exposed short pixels as
+  // clipped when the user lowers the long-frame threshold, mixing capped
+  // sites with recovered >1 channels and turning highlights magenta.
+  bool shortClip = s >= ${FUSION_SHORT_CLIP_THRESHOLD.toFixed(4)};
+  bool allClip = l >= uClipThreshold && shortClip;
   float fused = l * longWeight + s * uRatio * (1.0 - longWeight);
   if (allClip) fused = 1.0;
-  outColor = vec4(fused, 0.0, 0.0, allClip ? 1.0 : 0.0);
+  outColor = vec4(fused * sat, 0.0, 0.0, allClip ? 1.0 : 0.0);
 }
 `;
 
@@ -386,16 +399,19 @@ void main() {
   if (uUseClipMask == 0) {
     v = min(v, vec3(1.0));
   } else {
-    // Clip flags are stored per CFA site in the levels alpha channel. Only
-    // clamp when the whole 2x2 CFA cell is saturated in both frames; clamping
-    // by single site would toggle across the mosaic and create checkerboard
-    // artifacts around partially clipped highlights.
+    // Clip flags are stored per CFA site in the levels alpha channel. Clamp a
+    // whole 2x2 CFA cell when any of its sites is saturated in both frames:
+    // clamping by single site would toggle across the mosaic and create
+    // checkerboard artifacts, while leaving partially saturated cells
+    // unclamped mixes a capped site with recovered >1 channels and turns
+    // neutral highlights magenta. Clamping is still per RGB channel, so
+    // saturated colored highlights keep their unsaturated channels.
     ivec2 cell = ivec2(p.x & ~1, p.y & ~1);
     ivec2 hi = uSize - 1;
     float mask = texelFetch(uClipMask, clamp(cell, ivec2(0), hi), 0).a;
-    mask *= texelFetch(uClipMask, clamp(cell + ivec2(1, 0), ivec2(0), hi), 0).a;
-    mask *= texelFetch(uClipMask, clamp(cell + ivec2(0, 1), ivec2(0), hi), 0).a;
-    mask *= texelFetch(uClipMask, clamp(cell + ivec2(1, 1), ivec2(0), hi), 0).a;
+    mask = max(mask, texelFetch(uClipMask, clamp(cell + ivec2(1, 0), ivec2(0), hi), 0).a);
+    mask = max(mask, texelFetch(uClipMask, clamp(cell + ivec2(0, 1), ivec2(0), hi), 0).a);
+    mask = max(mask, texelFetch(uClipMask, clamp(cell + ivec2(1, 1), ivec2(0), hi), 0).a);
     if (mask > 0.5) v = min(v, vec3(1.0));
   }
   outColor = vec4(uMatrix * v, 1.0);

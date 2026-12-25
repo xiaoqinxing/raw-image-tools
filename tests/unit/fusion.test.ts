@@ -32,9 +32,21 @@ describe('RAW CFA exposure-ratio fusion reference', () => {
   });
 
   it('marks sites saturated in both frames and caps them at the reference ceiling', () => {
-    const out = fuseWdrCfaSample(0.98, 0.96, { ...base, ratio: 1 });
+    const out = fuseWdrCfaSample(0.98, 0.99, { ...base, ratio: 1 });
     expect(out.allClipped).toBe(true);
     expect(out.value).toBe(1);
+  });
+
+  it('keeps the short frame unsaturated when the long-frame threshold is lowered', () => {
+    const out = fuseWdrCfaSample(1, 0.6, { ...base, ratio: 4, clipThreshold: 0.5 });
+    expect(out.allClipped).toBe(false);
+    expect(out.value).toBeCloseTo(2.4, 9);
+  });
+
+  it('uses a fixed short-frame saturation threshold independent of clipThreshold', () => {
+    const out = fuseWdrCfaSample(1, 0.96, { ...base, ratio: 4, clipThreshold: 0.5 });
+    expect(out.allClipped).toBe(false);
+    expect(out.value).toBeCloseTo(3.84, 9);
   });
 
   it('handles zero transition width without division by zero', () => {

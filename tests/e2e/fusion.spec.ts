@@ -1,5 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { makeTestDng } from '../fixtures/dng';
+import { D65_XY, D75_XY, XYZ_D65_TO_SRGB, bradfordAdaptation, mul3 } from '../../src/core/color/matrices';
+
+// Synthetic DNGs use CalibrationIlluminant1=21 (D75); this matrix makes the
+// derived CCM an exact identity after white balance.
+const IDENTITY_CCM_COLOR_MATRIX = mul3(XYZ_D65_TO_SRGB, bradfordAdaptation(D75_XY, D65_XY));
 
 function makeWdrPair(): { long: Buffer; short: Buffer } {
   const width = 64;
@@ -313,7 +318,7 @@ test('attaching the short frame first still creates a long-first fusion group', 
   expect(appliedRatio).toBe(4);
 });
 
-test('partially clipped highlight cells keep recovered HDR channels without CFA checkerboard clamp', async ({ page }) => {
+test('partially clipped highlight cells clamp uniformly at the sensor ceiling', async ({ page }) => {
   const width = 32;
   const height = 24;
   const common = {
@@ -321,18 +326,13 @@ test('partially clipped highlight cells keep recovered HDR channels without CFA 
     height,
     black: 0,
     white: 4095,
-    // Invert of XYZ_D65_TO_SRGB so the DNG-derived CCM is identity.
-    colorMatrix: [
-      3.2404542, -1.5371385, -0.4985314,
-      -0.9692660, 1.8760108, 0.0415560,
-      0.0556434, -0.2040259, 1.0572252,
-    ],
+    colorMatrix: IDENTITY_CCM_COLOR_MATRIX,
     asShotNeutral: [1, 1, 1] as [number, number, number],
   };
   const longSeq = { sequenceId: 'camera-console.partial.f0', count: 2, sequenceType: 'Exposure Bracket' };
   // Long is saturated everywhere. Short is saturated only at R sites; G/B
-  // sites are still recoverable (x4 -> 2.0). A per-site mask would clamp every
-  // R site to (1,1,1) and leave G/B sites at (1,2,2), producing a checkerboard.
+  // sites are still recoverable (x4 -> 2.0). The whole 2x2 cell must clamp
+  // uniformly instead of leaving a per-site checkerboard or magenta cast.
   const isRedSite = (x: number, y: number) => (x & 1) === 0 && (y & 1) === 0;
   const make = (longFrame: boolean) => makeTestDng({
     ...common,
@@ -340,7 +340,7 @@ test('partially clipped highlight cells keep recovered HDR channels without CFA 
     sequence: { ...longSeq, index: longFrame ? 1 : 2, final: !longFrame },
     value: (x, y) => {
       if (longFrame) return 4095;
-      return isRedSite(x, y) ? Math.round(0.98 * 4095) : Math.round(0.5 * 4095);
+      return isRedSite(x, y) ? Math.round(0.99 * 4095) : Math.round(0.5 * 4095);
     },
   });
   const long = make(true);
@@ -377,9 +377,104 @@ test('partially clipped highlight cells keep recovered HDR channels without CFA 
   }, { longBase64: long.toString('base64'), shortBase64: short.toString('base64') });
   expect(result.fused).toBe(true);
   for (const [r, g, b] of result.pixels) {
-    expect(r).toBeLessThan(1.3);
-    expect(g).toBeGreaterThan(1.5);
-    expect(b).toBeGreaterThan(1.5);
+    expect(r).toBeCloseTo(1, 2);
+    expect(g).toBeCloseTo(1, 2);
+    expect(b).toBeCloseTo(1, 2);
+  }
+});
+
+test('lowering the fusion threshold keeps overexposed highlights neutral', async ({ page }) => {
+  const width = 32;
+  const height = 24;
+  const black = 256;
+  const white = 4095;
+  const span = white - black;
+  const common = {
+    width,
+    height,
+    black,
+    white,
+    colorMatrix: IDENTITY_CCM_COLOR_MATRIX,
+    // Raw G is the most sensitive channel, so G clips first in the short frame.
+    asShotNeutral: [0.4, 1, 0.4] as [number, number, number],
+  };
+  const sequenceBase = { sequenceId: 'camera-console.threshold.f0', count: 2, sequenceType: 'Exposure Bracket' };
+  // Left: long is clipped, short G is at 0.75 (below saturation) and must
+  // recover 3.0x. Right: short G is clipped and the cell must clamp to white
+  // instead of mixing a capped G with HDR R/B.
+  const shortLevel = (x: number, ch: number) => {
+    const scene = x < width / 2 ? 3.0 : 4.2;
+    const neutral = ch === 0 || ch === 3 ? 0.4 : 1;
+    return Math.min(1, (scene / 4) * neutral);
+  };
+  const long = makeTestDng({
+    ...common,
+    exposureTimeUs: 4000,
+    sequence: { ...sequenceBase, index: 1, final: false },
+    value: () => white,
+  });
+  const short = makeTestDng({
+    ...common,
+    exposureTimeUs: 1000,
+    sequence: { ...sequenceBase, index: 2, final: true },
+    value: (x, _y, ch) => black + Math.round(shortLevel(x, ch) * span),
+  });
+  await page.goto('/');
+  const result = await page.evaluate(async ({ longBase64, shortBase64 }) => {
+    const decode = (b: string) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+    await window.__rawlab.importDng(new File([decode(longBase64)], 'threshold-long.dng'));
+    await window.__rawlab.importDng(new File([decode(shortBase64)], 'threshold-short.dng'));
+    const s = window.__rawlab.useStore.getState();
+    const id = s.activeId!;
+    const session = window.__rawlab.getSession(id);
+    if (!session) throw new Error('session missing');
+    s.setSelectedStage('ccm');
+    s.setAnalysisStage('ccm');
+    s.setSource(id, 'preview');
+    const readAt = async (threshold: number) => {
+      const state = window.__rawlab.useStore.getState();
+      const params = structuredClone(state.docs[id].params);
+      params.fusion.clipThreshold = threshold;
+      params.fusion.transitionWidth = 0;
+      state.setParams(id, params);
+      window.__rawlab.renderActive();
+      await new Promise<void>((resolve) => {
+        const started = performance.now();
+        const tick = () => {
+          const cur = window.__rawlab.useStore.getState().docs[id];
+          if (cur && cur.stage === 'ccm' && cur.stats && performance.now() - started > 150) resolve();
+          else if (performance.now() - started > 10_000) resolve();
+          else window.setTimeout(tick, 50);
+        };
+        tick();
+      });
+      const left = await session.readStage('preview', 'ccm', { x: 8, y: 12, w: 1, h: 1 });
+      const right = await session.readStage('preview', 'ccm', { x: 24, y: 12, w: 1, h: 1 });
+      return {
+        left: Array.from(left.data.slice(0, 3)) as number[],
+        right: Array.from(right.data.slice(0, 3)) as number[],
+      };
+    };
+    const lowered = await readAt(0.5);
+    const standard = await readAt(0.95);
+    return {
+      fused: !!window.__rawlab.useStore.getState().docs[id].fusion,
+      lowered,
+      standard,
+    };
+  }, { longBase64: long.toString('base64'), shortBase64: short.toString('base64') });
+  expect(result.fused).toBe(true);
+  for (const { left, right } of [result.lowered, result.standard]) {
+    const [lr, lg, lb] = left;
+    expect(lr).toBeGreaterThan(2.5);
+    expect(lg).toBeGreaterThan(2.5);
+    expect(lb).toBeGreaterThan(2.5);
+    expect(Math.max(lr, lg, lb) / Math.min(lr, lg, lb)).toBeLessThan(1.08);
+    for (const channel of right) {
+      expect(channel).toBeGreaterThan(0.8);
+      expect(channel).toBeLessThan(1.3);
+    }
+    expect(Math.max(...right) - Math.min(...right)).toBeLessThan(0.15);
   }
 });
 

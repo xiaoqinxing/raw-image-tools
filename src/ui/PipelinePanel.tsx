@@ -108,7 +108,7 @@ function FusionSection() {
               onChange={(v) => set({ highlightRolloff: v })}
             />
             <div className="text-[11px] leading-4 text-ink-500">
-              RAW CFA 域融合：先按各自黑/白电平归一化，把短帧乘以曝光比到长帧域；长帧未饱和时优先长帧，接近阈值时平滑过渡到短帧恢复高光；两帧都饱和的像素仅保留饱和掩码。高光压缩在 CCM 后、Gamma 前执行。
+              RAW CFA 域融合：按黑电平扣除后的传感器满幅归一化，把短帧乘以曝光比到长帧域；融合阈值只控制长帧向短帧切换的起点，短帧饱和按自身满幅判定；任一 CFA 位点在两帧都饱和时，该 2×2 单元在 CCM 按通道统一钳制到 1，避免部分饱和高光混入恢复高光后发紫。高光压缩在 CCM 后、Gamma 前执行。
             </div>
           </>
         )}

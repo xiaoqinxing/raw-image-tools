@@ -1,5 +1,5 @@
 import type { FusionParams } from '../types';
-import { DEFAULT_FUSION_PARAMS, FUSION_LIMITS } from './params';
+import { DEFAULT_FUSION_PARAMS, FUSION_LIMITS, FUSION_SHORT_CLIP_THRESHOLD } from './params';
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
@@ -24,11 +24,14 @@ export interface FusedCfaSample {
 /**
  * CPU reference for the RAW CFA exposure-ratio fusion shader.
  *
- * `longNorm` and `shortNorm` are each frame's (dn - black) / (white - black).
- * The short frame is scaled by the long/short exposure ratio into the long
- * frame's linear domain. The long frame is preferred while it is below the
- * saturation threshold; near clipping the weight blends smoothly to the short
- * frame so highlight detail is recovered without a seam.
+ * `longNorm` and `shortNorm` are each frame's sensor-normalized value
+ * `(dn - black) / (white - black)`, so the sensor ceiling is 1.0 regardless of
+ * black level. The short frame is scaled by the long/short exposure ratio into
+ * the long frame's linear domain. The long frame is preferred while it is below
+ * the saturation threshold; near clipping the weight blends smoothly to the
+ * short frame so highlight detail is recovered without a seam. Short-frame
+ * saturation is always judged against the fixed sensor ceiling, never against
+ * the user-tunable long-frame clipThreshold.
  */
 export function fuseWdrCfaSample(
   longNorm: number,
@@ -47,7 +50,7 @@ export function fuseWdrCfaSample(
   const width = Math.max(FUSION_LIMITS.transitionWidth.min, Math.min(FUSION_LIMITS.transitionWidth.max, params.transitionWidth));
   const edge0 = Math.max(0, threshold - width);
   const longWeight = 1 - smoothstep(edge0, threshold, l);
-  const allClipped = l >= threshold && s >= threshold;
+  const allClipped = l >= threshold && s >= FUSION_SHORT_CLIP_THRESHOLD;
   let value = l * longWeight + s * ratio * (1 - longWeight);
   if (allClipped) value = 1;
   return { value, allClipped, longWeight };

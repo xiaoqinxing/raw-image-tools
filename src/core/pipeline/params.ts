@@ -32,6 +32,13 @@ export const FUSION_LIMITS = {
   highlightRolloff: { min: 0, max: 1 },
 } as const;
 
+/**
+ * Relative short-frame level at which the short frame is considered clipped.
+ * This is fixed to the sensor ceiling and intentionally independent of the
+ * user-tunable long-frame fusion threshold.
+ */
+export const FUSION_SHORT_CLIP_THRESHOLD = 0.98;
+
 export const STAGE_ORDER: StageId[] = [
   'levels',
   'flat',

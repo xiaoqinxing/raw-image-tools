@@ -1,6 +1,6 @@
 # 实现与验收记录
 
-日期：2026-11-07（初始基线）；2026-11-17 增补色调曲线与 Y 单色输入验收；2026-12-19 增补黑电平补偿数字增益验收；2026-12-23 增补 CFA 伪彩采样对齐修复验收与 WDR long/short RAW CFA 曝光融合验收；2026-12-24 增补 203 实机 WDR 2to1 数据验收与高像素诊断采样修复
+日期：2026-11-07（初始基线）；2026-11-17 增补色调曲线与 Y 单色输入验收；2026-12-19 增补黑电平补偿数字增益验收；2026-12-23 增补 CFA 伪彩采样对齐修复验收与 WDR long/short RAW CFA 曝光融合验收；2026-12-24 增补 203 实机 WDR 2to1 数据验收与高像素诊断采样修复；2026-12-25 增补 WDR 降低融合阈值后过曝区发紫修复验收
 版本：0.1.0（当前版本由构建自动生成）
 环境：Linux，Node 22.22.3，无头 Chromium（headless shell 1248），
 `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`，
@@ -14,14 +14,15 @@ viewport 1440×900 / 1024×768 / 390×844 / 844×390，`deviceScaleFactor=1`。
 
 | 套件 | 数量 | 结果 |
 |------|------|------|
-| Vitest 单元/数值 | 188 | 全部通过（含 camera-console RAW Lab 握手桥、WDR 融合参考/参数迁移、DNG Capture/序列/Exif 元数据、高像素 CFA 诊断采样等） |
+| Vitest 单元/数值 | 190 | 全部通过（含 camera-console RAW Lab 握手桥、WDR 融合参考/参数迁移/阈值解耦、DNG Capture/序列/Exif 元数据、高像素 CFA 诊断采样等） |
 | Playwright E2E：DNG 导入 / 阶段 / 16-bit 导出 / 工程保存 | 1 | 通过 |
 | Playwright E2E：camera-console RAW Lab 桥接自动导入（同一标签页连续追加） | 1 | 通过 |
 | Playwright E2E：WDR long/short DNG 自动分组 + RAW CFA 融合 / 长帧基线 | 1 | 通过 |
 | Playwright E2E：WDR 融合组工程保存 + 长/短帧重新关联 | 1 | 通过 |
 | Playwright E2E：WDR 短帧先到仍归并成长帧主导的融合组 | 1 | 通过 |
 | Playwright E2E：WDR 曝光不匹配回退为两个单帧文档并提示 | 1 | 通过 |
-| Playwright E2E：WDR 部分饱和高光单元保持恢复通道（无 CFA 棋盘格钳制） | 1 | 通过 |
+| Playwright E2E：WDR 部分饱和高光单元在 CCM 统一钳制到传感器满幅（无棋盘格/偏紫） | 1 | 通过 |
+| Playwright E2E：WDR 降低融合阈值后长帧过曝区保持中性、短帧饱和单元钳制到白 | 1 | 通过 |
 | Playwright E2E：裸 RAW 导入 + 错误配置 | 1 | 通过 |
 | Playwright E2E：裸 RAW 黑白电平随位宽默认 | 1 | 通过 |
 | Playwright E2E：裸 RAW Y 单色导入 | 1 | 通过 |
@@ -44,7 +45,7 @@ viewport 1440×900 / 1024×768 / 390×844 / 844×390，`deviceScaleFactor=1`。
 | Playwright E2E：数字增益阶段 + CSC YUV 调整/色域标准 | 2 | 通过 |
 | Playwright E2E：ROI 默认全图 + 框选限制 | 1 | 通过 |
 | Playwright E2E：色调曲线编辑 / 单通道 / 重置 / Gamma 门控 | 1 | 通过 |
-| **E2E 合计** | **32** | **31 通过；`bare.spec.ts` GRBG CFA 伪彩采样对齐在 clean HEAD 同样失败（与本轮无关）** |
+| **E2E 合计** | **33** | **32 通过；`bare.spec.ts` GRBG CFA 伪彩采样对齐在 clean HEAD 同样失败（与本轮无关）** |
 
 覆盖的数值测试：
 
@@ -61,7 +62,7 @@ viewport 1440×900 / 1024×768 / 390×844 / 844×390，`deviceScaleFactor=1`。
 - 悬停读数：WB 乘数归一化为 R:G:B 比值、CFA G1/G2 折叠为 G。
 - 直方图：ROI 内 R/G/B 均值与 G=1 的 R/G、B/G 比例。
 - DNG：TIFF 标签解析、Black/White/AsShotNeutral/CFA/ActiveArea、ExposureTime/ISO、DNG 1.7 ImageSequenceInfo（大端 Index/Count/Final + Exposure Bracket）、LibRaw 解包。
-- WDR RAW CFA 融合参考：长帧未饱和保持原值；短帧按 `long/short` 曝光比恢复长帧高光；过渡区单调平滑；两帧全饱和输出饱和掩码并封顶；零过渡宽度无除零；参数迁移与 preset 不覆盖文档曝光比/视图模式。
+- WDR RAW CFA 融合参考：长帧未饱和保持原值；短帧按 `long/short` 曝光比恢复长帧高光；过渡区单调平滑；两帧全饱和输出饱和掩码并封顶；降低融合阈值不会把未饱和短帧误判为饱和；短帧饱和阈值固定且与 `clipThreshold` 解耦；零过渡宽度无除零；参数迁移与 preset 不覆盖文档曝光比/视图模式。
 - 高像素 RAW 诊断：像素数超过 8 MP 时按完整 2×2 CFA 块采样，四个 CFA 位点均保留，不再因偶数步长漏掉奇数 x 列而误报 G1/G2 均值相差 100%。
 - 去马赛克：Bilinear / MHC / AHD 常量保持，MHC 与 GPU 结果最大误差约 1.7e-4。
 - 分析：直方图、SNR（高斯噪声 <0.2 dB）、MTF50（高斯模糊斜边误差 <5%）、白噪声频谱平坦度、CCM 最小二乘恢复（mean ΔE00 < 1）。
@@ -124,7 +125,7 @@ AHD Quality：
 | DNG 导入 + DNG 专属标签 | 通过 | Opcode/Linearization 未执行，提示 |
 | 裸 RAW：8/10/12/14/16、packed/unpacked、LE/BE、stride/offset/active/CFA/Y | 通过 | 单元测试覆盖；黑白电平默认随位宽；Y 为单色亮度输入 |
 | DNG 缺 BlackLevel/WhiteLevel | 通过 | 按位宽默认值填充并给出警告 |
-| WDR long/short DNG 自动分组 + RAW CFA 曝光比融合 | 通过 | DNG 1.7 ImageSequenceInfo 同序列自动合并（长/短帧先后到达均可，最终以长帧为主）；融合面板显示帧/比例/阈值/EV/高光压缩；长帧原始基线对比；全饱和掩码防发粉（CCM 仅当 2×2 CFA 单元在两帧均饱和时钳制，避免部分饱和高光棋盘格伪影）；工程重开需同时关联长/短帧；元数据不匹配或缺失时回退单帧并保留提示 |
+| WDR long/short DNG 自动分组 + RAW CFA 曝光比融合 | 通过 | DNG 1.7 ImageSequenceInfo 同序列自动合并（长/短帧先后到达均可，最终以长帧为主）；融合面板显示帧/比例/阈值/EV/高光压缩；长帧原始基线对比；融合阈值与短帧饱和解耦，2×2 单元内任一位点两帧饱和时 CCM 按通道统一钳制，避免部分饱和高光棋盘格/发紫；工程重开需同时关联长/短帧；元数据不匹配或缺失时回退单帧并保留提示 |
 | WDR 融合限制 | 明确限制 | 仅 2 帧 `Exposure Bracket` long/short；曝光比上限 64×；不做帧间配准（运动鬼影）；不导出融合 DNG；尺寸/CFA/位宽/方向/黑白电平/ISO 不一致、序列类型不符或曝光时间缺失/相同时拒绝融合 |
 | 203 实机 WDR 2to1 数据验证 | 通过 | 203（Hi3519DV500 + SC850SL）实抓 3840×2160 BGGR WDR long/short RAW（10000μs / 622μs，曝光比 16.077×），经 camera-console `dng_writer.js` 生成 DNG 后 RAW Lab 自动分组并融合（短帧先到也能以长帧为主）；长帧约 9.54% 样本接近饱和，由未饱和短帧恢复高光；默认视图与 EV −2 降曝光检查未发现棋盘格或伪影 |
 | 固定 12 阶段、逐阶段 bypass/调参/查看 | 通过 | 预览与全分辨率；色调曲线为独立显示域阶段 |
