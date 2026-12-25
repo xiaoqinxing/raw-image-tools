@@ -363,7 +363,7 @@ interface PipelineParams {
   };
 
   fusion: {
-    mode: 'fused' | 'long';          // long 为长帧基线对比
+    mode: 'fused' | 'long' | 'short';          // long/short 为原始长/短帧基线对比
     ratio: number;                   // 长/短曝光比，默认 1
     clipThreshold: number;           // 0.5..1，默认 0.95；长帧相对传感器满幅切换阈值
     transitionWidth: number;         // 0..0.5，默认 0.04

@@ -732,14 +732,17 @@ export class Renderer {
         this.draw();
         return out;
       }
+      const useShortBaseline = params.fusion.mode === 'short' && !!shortRaw && !!shortTex;
+      const levelsRaw = useShortBaseline && shortRaw ? shortRaw : raw;
+      const levelsTex = useShortBaseline && shortTex ? shortTex : rawTex;
       const p = this.use('levels', LEVELS_FRAG);
       this.target(out);
-      this.bindTex(p, 'uRaw', rawTex, 0);
+      this.bindTex(p, 'uRaw', levelsTex, 0);
       gl.uniform2i(this.u(p, 'uSize'), width, height);
-      gl.uniform2i(this.u(p, 'uOrigin'), raw.geometry.active.x, raw.geometry.active.y);
-      gl.uniform4iv(this.u(p, 'uSites'), raw.cfa.siteChannels);
+      gl.uniform2i(this.u(p, 'uOrigin'), levelsRaw.geometry.active.x, levelsRaw.geometry.active.y);
+      gl.uniform4iv(this.u(p, 'uSites'), levelsRaw.cfa.siteChannels);
       const black = params.levels.bypass ? [0, 0, 0, 0] : params.levels.black;
-      const white = params.levels.bypass ? defaultLevelsForBitDepth(raw.geometry.bitDepth).white : params.levels.white;
+      const white = params.levels.bypass ? defaultLevelsForBitDepth(levelsRaw.geometry.bitDepth).white : params.levels.white;
       gl.uniform4fv(this.u(p, 'uBlack'), black);
       gl.uniform4fv(this.u(p, 'uWhite'), white);
       gl.uniform1i(this.u(p, 'uClampNegative'), params.levels.clampNegative && !params.levels.bypass ? 1 : 0);

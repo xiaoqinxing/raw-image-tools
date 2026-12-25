@@ -404,7 +404,7 @@ function sanitizeFusionParams(value: Partial<FusionParams> | undefined): FusionP
   const base = createDefaultParams().fusion;
   const v = isRecord(value) ? value : {};
   return {
-    mode: v.mode === 'long' ? 'long' : 'fused',
+    mode: v.mode === 'long' || v.mode === 'short' ? v.mode : 'fused',
     ratio: clampNumber(v.ratio, FUSION_LIMITS.ratio.min, FUSION_LIMITS.ratio.max, base.ratio),
     clipThreshold: clampNumber(v.clipThreshold, FUSION_LIMITS.clipThreshold.min, FUSION_LIMITS.clipThreshold.max, base.clipThreshold),
     transitionWidth: clampNumber(v.transitionWidth, FUSION_LIMITS.transitionWidth.min, FUSION_LIMITS.transitionWidth.max, base.transitionWidth),

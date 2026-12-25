@@ -232,8 +232,8 @@ export interface FlatField {
 }
 
 export interface FusionParams {
-  /** `fused` merges long/short in RAW CFA; `long` bypasses fusion for baseline comparison. */
-  mode: 'fused' | 'long';
+  /** `fused` merges long/short in RAW CFA; `long`/`short` bypass fusion for baseline comparison. */
+  mode: 'fused' | 'long' | 'short';
   /** Exposure ratio long/short (linear gain applied to the short frame). */
   ratio: number;
   /** Long-frame normalized level at which the short frame takes over. */

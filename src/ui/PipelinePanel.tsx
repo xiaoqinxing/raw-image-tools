@@ -27,7 +27,7 @@ function FusionSection() {
           <Segmented
             value={p.mode}
             onChange={(v) => set({ mode: v })}
-            options={[{ value: 'fused', label: '融合结果' }, { value: 'long', label: '长帧原始' }]}
+            options={[{ value: 'fused', label: '融合结果' }, { value: 'long', label: '长帧原始' }, { value: 'short', label: '短帧原始' }]}
           />
         </div>
         <div className="rounded border border-ink-700 bg-ink-850 p-2 text-[10px] leading-4 text-ink-400">
@@ -38,9 +38,11 @@ function FusionSection() {
           <div className="mono mt-1 text-[#8fd4ff]">曝光比（长/短） {f.ratio.toFixed(3)}×</div>
           <div className="mono truncate text-ink-500" title={f.sequenceId}>序列 {f.sequenceId}</div>
         </div>
-        {p.mode === 'long' ? (
+        {p.mode !== 'fused' ? (
           <div className="rounded border border-[#5c4a24] bg-[#332713] p-2 text-[11px] leading-4 text-[#ffca7a]">
-            正在查看原始长帧基线；切回“融合结果”比较高光恢复效果。
+            {p.mode === 'long'
+              ? '正在查看原始长帧基线；切回“融合结果”比较高光恢复效果。'
+              : '正在查看原始短帧基线（未乘曝光比）；切回“融合结果”比较高光恢复效果。'}
           </div>
         ) : (
           <>

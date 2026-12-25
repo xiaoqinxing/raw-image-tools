@@ -241,8 +241,9 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest>) => {
       const { active } = raw.geometry;
       const ax = Math.max(0, Math.min(active.w - 1, Math.round(msg.x)));
       const ay = Math.max(0, Math.min(active.h - 1, Math.round(msg.y)));
-      const rs = rawSampleAt(raw, ax, ay);
-      const channel = raw.cfa.sites[(ay & 1) * 2 + (ax & 1)];
+      const probeRaw = msg.params.fusion.mode === 'short' && fusionRaw ? fusionRaw : raw;
+      const rs = rawSampleAt(probeRaw, ax, ay);
+      const channel = probeRaw.cfa.sites[(ay & 1) * 2 + (ax & 1)];
       const sample = sampled ? {
         x: ax,
         y: ay,

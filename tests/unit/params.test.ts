@@ -157,13 +157,18 @@ describe('pipeline params', () => {
       exposureEv: 8,
       highlightRolloff: 1,
     });
+    const shortView = migrateParams({
+      ...createDefaultParams(),
+      fusion: { ...createDefaultParams().fusion, mode: 'short' },
+    });
+    expect(shortView.fusion.mode).toBe('short');
     const preset = toPresetParams({ ...createDefaultParams(), fusion: { ...createDefaultParams().fusion, clipThreshold: 0.9 } });
     const current = createDefaultParams();
     current.fusion.ratio = 8;
-    current.fusion.mode = 'long';
+    current.fusion.mode = 'short';
     const merged = fromPresetParams(preset, current);
     expect(merged.fusion.ratio).toBe(8);
-    expect(merged.fusion.mode).toBe('long');
+    expect(merged.fusion.mode).toBe('short');
     expect(merged.fusion.clipThreshold).toBe(0.9);
   });
 

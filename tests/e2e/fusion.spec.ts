@@ -140,8 +140,22 @@ test('auto-groups WDR long/short DNG and renders RAW CFA fusion', async ({ conte
   await expect(popup.getByTestId('fusion-panel')).toBeVisible({ timeout: 20_000 });
   await expect(popup.getByText('多帧曝光融合（RAW CFA）').first()).toBeVisible();
 
+  await popup.getByTestId('fusion-panel').getByRole('button', { name: '短帧原始', exact: true }).click();
+  await expect.poll(() => popup.evaluate(() => {
+    const s = window.__rawlab!.useStore.getState();
+    const d = s.activeId ? s.docs[s.activeId] : null;
+    return d?.params.fusion.mode;
+  })).toBe('short');
+  await expect(popup.getByTestId('fusion-panel')).toContainText('正在查看原始短帧基线');
+  await popup.getByTestId('fusion-panel').getByRole('button', { name: '融合结果', exact: true }).click();
+  await expect.poll(() => popup.evaluate(() => {
+    const s = window.__rawlab!.useStore.getState();
+    const d = s.activeId ? s.docs[s.activeId] : null;
+    return d?.params.fusion.mode;
+  })).toBe('fused');
+
   const readFusedLevels = async (
-    mode: 'fused' | 'long',
+    mode: 'fused' | 'long' | 'short',
     patch: { transitionWidth?: number } = {},
   ) => {
     return popup.evaluate(async ({ targetMode, patch }) => {
@@ -189,6 +203,12 @@ test('auto-groups WDR long/short DNG and renders RAW CFA fusion', async ({ conte
   const baseline = await readFusedLevels('long');
   expect(baseline.left).toBeCloseTo(0.25, 2);
   expect(baseline.right).toBeCloseTo(1, 2);
+
+  // Short baseline shows the raw short frame under the same pipeline params,
+  // without multiplying by the exposure ratio.
+  const shortBaseline = await readFusedLevels('short');
+  expect(shortBaseline.left).toBeCloseTo(0.0625, 3);
+  expect(shortBaseline.right).toBeCloseTo(0.5, 2);
 
   // Restore fused mode and verify the panel reports the longer exposure ratio.
   await popup.evaluate(() => {
